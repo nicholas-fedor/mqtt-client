@@ -15,7 +15,9 @@ These are the sources behind the client. [Provenance](provenance.md) says which 
 
 | Name | Source | Role |
 | --- | --- | --- |
-| Eclipse Mosquitto | <https://github.com/eclipse-mosquitto/mosquitto> | How a broker refuses a protocol version and which sessions it saves |
+| Eclipse Mosquitto | <https://github.com/eclipse-mosquitto/mosquitto> | How a broker refuses a protocol version, which sessions it saves and how many messages it takes at once |
+| EMQX | <https://github.com/emqx/emqx> | How many messages at QoS 2 a broker takes before it closes the connection |
+| NATS Server | <https://github.com/nats-io/nats-server> | How a broker without 5.0 answers over TCP and over WebSocket |
 
 ## Libraries
 

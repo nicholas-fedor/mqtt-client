@@ -32,6 +32,7 @@ This document explains how the client is built and why.
 - [Publishing](#publishing)
   - [Mistakes and Refusals](#mistakes-and-refusals)
   - [One Queue](#one-queue)
+  - [How Many Messages Are Under Way](#how-many-messages-are-under-way)
   - [When a Call Gives Up](#when-a-call-gives-up)
 - [Receiving](#receiving)
   - [One Handler at a Time](#one-handler-at-a-time)
@@ -228,6 +229,10 @@ A message with a mistake, such as a wildcard in its topic, fails in the call. It
 ### One Queue
 
 All messages go through one queue, also those at QoS 0. The queue has a limit in bytes, because the number of messages says little about their memory. When it is full, the next call waits for room. The calls get their turn in the order in which they came, so a small message does not overtake a large one that waits. An empty queue takes a message of any size.
+
+### How Many Messages Are Under Way
+
+A 5.0 broker says how many messages at QoS 1 and 2 it takes before it has acknowledged them. A 3.1.1 broker has such a limit too and cannot tell. Above it, one widely used broker loses messages that it has acknowledged, and another ends the connection. After a reconnect the client would send the same messages and run into the limit again. On 3.1.1 it therefore sends no more than 20 at once, which is the lowest of the usual limits. An application that knows its broker can set another number.
 
 ### When a Call Gives Up
 

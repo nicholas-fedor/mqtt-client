@@ -32,7 +32,7 @@ type outbox struct {
 	aliases aliases
 	// order is the number of messages and PUBREL packets that were sent.
 	order uint64
-	// active counts the messages that count against the limit of the broker.
+	// active counts the messages that count against the limit of the connection.
 	active int
 	// limit is the most memory that the messages in waiting take, in bytes.
 	limit int

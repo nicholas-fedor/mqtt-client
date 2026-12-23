@@ -101,6 +101,8 @@ result, err := publication.Wait(ctx)
 
 Up to 64 MiB of messages can wait to be sent. A further call waits for room. `MaximumQueueSize` sets another limit.
 
+`SendMaximum` limits how many messages at QoS 1 and 2 are under way at once. A 5.0 broker sets such a limit itself. A 3.1.1 broker cannot tell its limit, so the default is 20 there. A higher number is faster on a slow network, if the broker allows it.
+
 A call made without a connection waits for one. When its context ends first, the message is withdrawn, unless it was already sent.
 
 A message that was sent but not acknowledged can fail in several ways. Its error always matches `mqtt.ErrUnconfirmed`, since the broker may have the message. It also matches the reason, such as `context.DeadlineExceeded` or `mqtt.ErrSessionLost`.
@@ -227,7 +229,7 @@ client, err := mqtt.New(mqtt.Config{
 
 ### Protocol Versions
 
-The client connects with 5.0. When the broker refuses that version, it connects again with 3.1.1. Set `Version` to `mqtt.V5` or `mqtt.V311` to use one version only.
+The client connects with 5.0. When the broker refuses that version, it connects again with 3.1.1. Set `Version` to `mqtt.V5` or `mqtt.V311` to use one version only. Some brokers close the connection without refusing the version. They need `mqtt.V311`.
 
 `Connection` tells which version is in use. Options that only 5.0 has give `ErrUnsupported` on a 3.1.1 connection. The client never drops them silently.
 

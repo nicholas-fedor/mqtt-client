@@ -15,7 +15,7 @@ type Terms struct {
 	ClientID string
 	// MaximumPacketSize is the largest packet that the broker accepts, or 0 for any size.
 	MaximumPacketSize uint32
-	// SendMaximum is how many unacknowledged messages the broker accepts.
+	// SendMaximum is how many messages can be sent without an acknowledgement.
 	SendMaximum uint16
 	// SendAliases is the highest topic alias to send, or 0 for none.
 	SendAliases uint16

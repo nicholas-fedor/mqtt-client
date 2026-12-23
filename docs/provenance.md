@@ -11,7 +11,7 @@ Each part of the client gets a row here in the change that adds it. The row name
 | [packet](../packet) | The specifications of MQTT 5.0 and 3.1.1. How Mosquitto refuses a version gave the exception for a short CONNACK packet. |
 | Connections | The specifications of MQTT 5.0 and 3.1.1. |
 | Sessions | The specifications of MQTT 5.0 and 3.1.1. |
-| Publishing | The specifications of MQTT 5.0 and 3.1.1. |
+| Publishing | The specifications of MQTT 5.0 and 3.1.1. How Mosquitto and EMQX limit the messages under way gave the default of `SendMaximum` on 3.1.1. |
 | Receiving | The specifications of MQTT 5.0 and 3.1.1. |
 | Reconnecting | The specifications of MQTT 5.0 and 3.1.1. Section 3.2.2.2 of 3.1.1 describes how a client gets rid of a session that it does not know. How Mosquitto saves sessions gave the rule to begin a lasting one without a clean start. |
 | [filestore](../filestore) | The documentation of `fsync`, `rename` and `flock` in the Linux manual pages, and that of `CreateFile` for Windows. |

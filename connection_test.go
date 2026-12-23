@@ -84,8 +84,8 @@ func TestConnectionTerms(t *testing.T) {
 	assert.Equal(t, session.Terms{
 		ClientID: "c", MaximumPacketSize: 1, SendMaximum: 2, SendAliases: 3, ReceiveMaximum: 5, ReceiveAliases: 6,
 		MaximumQoS: AtLeastOnce, Version: V5, Lasting: true, Present: true,
-	}, limited.terms(connect, 4))
-	assert.Equal(t, uint16(2), limited.terms(connect, 2).SendAliases)
+	}, limited.terms(connect, &Config{OutboundTopicAliases: 4}))
+	assert.Equal(t, uint16(2), limited.terms(connect, &Config{OutboundTopicAliases: 2}).SendAliases)
 
 	open := Connection{
 		RetainAvailable: true, WildcardSubscriptions: true, SubscriptionIdentifiers: true, SharedSubscriptions: true,
@@ -93,5 +93,31 @@ func TestConnectionTerms(t *testing.T) {
 
 	assert.Equal(t, session.Terms{
 		Retain: true, Wildcards: true, Identifiers: true, Shared: true,
-	}, open.terms(&packet.Connect{CleanStart: true, Properties: new(packet.Properties)}, 1))
+	}, open.terms(&packet.Connect{CleanStart: true, Properties: new(packet.Properties)}, &Config{OutboundTopicAliases: 1}))
+}
+
+// TestConnectionSendMaximum proves how many messages can be under way, for what the broker tells and what the
+// application sets.
+func TestConnectionSendMaximum(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		// version is the version of the connection.
+		version Version
+		// broker is the limit of the broker, and config that of the application.
+		broker, config uint16
+		// want is the limit that counts.
+		want uint16
+	}{
+		{V5, 100, 0, 100},
+		{V5, 100, 50, 50},
+		{V5, 100, 200, 100},
+		{V5, math.MaxUint16, 0, math.MaxUint16},
+		{V311, math.MaxUint16, 0, 20},
+		{V311, math.MaxUint16, 200, 200},
+	} {
+		connection := Connection{Version: test.version, ReceiveMaximum: test.broker}
+		connect := &packet.Connect{Properties: new(packet.Properties)}
+		assert.Equal(t, test.want, connection.terms(connect, &Config{SendMaximum: test.config}).SendMaximum, "%+v", test)
+	}
 }

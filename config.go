@@ -92,6 +92,10 @@ type Config struct {
 	// ReceiveMaximum is how many messages at QoS 1 and 2 the broker can send without an acknowledgement. It
 	// limits how many of them wait for the handler. The default is 256, and 3.1.1 has no such limit.
 	ReceiveMaximum uint16
+	// SendMaximum is how many messages at QoS 1 and 2 the client sends without an acknowledgement. In 5.0 the broker
+	// can allow fewer, and the default is what it allows. A 3.1.1 broker does not tell its limit and can lose messages
+	// above it, so the default is 20 there.
+	SendMaximum uint16
 	// InboundTopicAliases is how many topics the broker can replace by a number after their first message.
 	// 3.1.1 has none. The default is 0.
 	InboundTopicAliases uint16
@@ -141,6 +145,7 @@ const (
 	defaultPingTimeout    = 10 * time.Second
 	defaultQueueSize      = 64 << 20
 	defaultReceiveMaximum = 256
+	defaultSendMaximum    = 20
 )
 
 // usualSize is the number of bytes that most packets need without a payload.
@@ -319,4 +324,22 @@ func (c *Config) prepareTimes() error {
 	}
 
 	return nil
+}
+
+// sendMaximum returns how many unacknowledged messages the client sends when the broker allows any number.
+//
+// Parameters:
+//   - version: the version of the connection.
+//
+// Returns:
+//   - uint16: the number of messages.
+func (c *Config) sendMaximum(version Version) uint16 {
+	switch {
+	case c.SendMaximum != 0:
+		return c.SendMaximum
+	case version == V311:
+		return defaultSendMaximum
+	default:
+		return math.MaxUint16
+	}
 }

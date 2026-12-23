@@ -75,7 +75,7 @@ func (c *Client) newTransport(opened *handshake) *transport {
 	life, finish := context.WithCancelCause(context.Background())
 	transport := &transport{
 		life: life, stream: stream, session: c.session, consumer: c.consumer,
-		terms: opened.info.terms(opened.connect, c.config.OutboundTopicAliases), finish: finish, alarm: nil,
+		terms: opened.info.terms(opened.connect, c.config), finish: finish, alarm: nil,
 		challenges: nil, drained: make(chan struct{}), failure: nil, outgoing: nil, farewell: nil, info: opened.info,
 		keepAlive: newKeepAlive(stream.written, opened.info.KeepAlive, c.config.PingTimeout), closeAt: 0,
 		mu: sync.Mutex{},

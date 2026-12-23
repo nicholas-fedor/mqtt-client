@@ -35,7 +35,8 @@ type Connection struct {
 	// MaximumPacketSize is the largest packet that the broker accepts, in bytes. It is 0 without a
 	// limit.
 	MaximumPacketSize uint32
-	// ReceiveMaximum is how many unacknowledged messages at QoS 1 and 2 the broker accepts.
+	// ReceiveMaximum is how many unacknowledged messages at QoS 1 and 2 the broker accepts. It is 65535 when the
+	// broker does not tell a limit, and 3.1.1 never does.
 	ReceiveMaximum uint16
 	// TopicAliasMaximum is the highest topic alias that the broker accepts.
 	TopicAliasMaximum uint16
@@ -98,14 +99,16 @@ func newConnection(connect *packet.Connect, answer *packet.ConnAck) Connection {
 //
 // Parameters:
 //   - connect: the CONNECT packet of the client, with properties.
-//   - aliases: how many topic aliases the client wants to send.
+//   - config: the configuration of the client.
 //
 // Returns:
 //   - session.Terms: the terms.
-func (c *Connection) terms(connect *packet.Connect, aliases uint16) session.Terms {
+func (c *Connection) terms(connect *packet.Connect, config *Config) session.Terms {
 	return session.Terms{
-		ClientID: c.ClientID, MaximumPacketSize: c.MaximumPacketSize, SendMaximum: c.ReceiveMaximum,
-		SendAliases: min(aliases, c.TopicAliasMaximum), ReceiveMaximum: connect.Properties.ReceiveMaximum,
+		ClientID: c.ClientID, MaximumPacketSize: c.MaximumPacketSize,
+		SendMaximum:    min(config.sendMaximum(c.Version), c.ReceiveMaximum),
+		ReceiveMaximum: connect.Properties.ReceiveMaximum,
+		SendAliases:    min(config.OutboundTopicAliases, c.TopicAliasMaximum),
 		ReceiveAliases: connect.Properties.TopicAliasMaximum, MaximumQoS: c.MaximumQoS, Version: c.Version,
 		Lasting: c.SessionExpiry > 0, Present: c.SessionPresent, Retain: c.RetainAvailable,
 		Wildcards: c.WildcardSubscriptions, Identifiers: c.SubscriptionIdentifiers, Shared: c.SharedSubscriptions,
