@@ -1701,8 +1701,8 @@ linters:
       # Typos to ignore.
       # Should be in lower case.
       # Default: []
-      # ignore-rules:
-      #     - someword
+      ignore-rules:
+        - mosquitto # The name of a broker.
       # Extra word corrections.
       # `typo` and `correction` should only contain letters.
       # The words are case-insensitive.
