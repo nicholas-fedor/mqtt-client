@@ -252,7 +252,7 @@ The client connects with 5.0. When the broker refuses that version, it connects 
 
 ## Versioning
 
-Releases follow [Semantic Versioning](https://semver.org).
+Releases follow [Semantic Versioning](https://semver.org). The `websocket` module has versions of its own.
 
 ## Documentation
 

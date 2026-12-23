@@ -128,6 +128,68 @@ tasks:
       - for: { var: MODULES }
         cmd: cd "{{.ITEM}}" && go get -u -t ./... && go mod tidy
 
+  tag:bump-major:
+    desc: "Tag the next major release on main, vX.0.0, and push it to origin. MODULE=<directory> tags a nested module"
+    cmds:
+      - task: tag:release
+        vars: { PART: major }
+
+  tag:bump-minor:
+    desc: "Tag the next minor release on main, vX.Y.0, and push it to origin. MODULE=<directory> tags a nested module"
+    cmds:
+      - task: tag:release
+        vars: { PART: minor }
+
+  tag:bump-patch:
+    desc: "Tag the next patch release on main, vX.Y.Z, and push it to origin. MODULE=<directory> tags a nested module"
+    cmds:
+      - task: tag:release
+        vars: { PART: patch }
+
+  tag:release:
+    internal: true
+    # The tag of a nested module starts with its directory, such as websocket/v0.1.0. Each module has versions of its own.
+    # The latest release is the highest vX.Y.Z tag of the module, prereleases aside, or v0.0.0 before the first.
+    # The guards refuse a release from another branch, from uncommitted changes, from commits
+    # origin/main lacks or lacks no longer, and of a commit that already has a release tag of the module.
+    vars:
+      PREFIX: '{{if .MODULE}}{{.MODULE}}/{{end}}'
+      RELEASE_TAG: '^{{.PREFIX}}v[0-9]+\.[0-9]+\.[0-9]+$'
+      # Fetching first counts the releases tagged elsewhere.
+      LATEST:
+        sh: |
+          git fetch --quiet --tags origin main
+          git tag | grep -E '{{.RELEASE_TAG}}' | sort -V | tail -n 1
+      NEXT:
+        sh: |
+          echo "{{.LATEST | default "v0.0.0" | trimPrefix .PREFIX}}" | awk -F. -v prefix="{{.PREFIX}}" -v part={{.PART}} '{
+            major = substr($1, 2); minor = $2; patch = $3
+            if (part == "major") { major++; minor = 0; patch = 0 }
+            if (part == "minor") { minor++; patch = 0 }
+            if (part == "patch") { patch++ }
+            printf "%sv%d.%d.%d\n", prefix, major, minor, patch }'
+    preconditions:
+      - sh: '[ -z "{{.MODULE}}" ] || echo "{{.MODULES}}" | grep -v "^\./internal/" | grep -qxF "./{{.MODULE}}"'
+        msg: "MODULE is the directory of a public module, or empty for the core module"
+      - sh: '[ "$(git branch --show-current)" = main ]'
+        msg: "Releases are tagged on main"
+      - sh: '[ -z "$(git status --porcelain)" ]'
+        msg: "Commit or stash the changes in the working tree first"
+      - sh: '[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]'
+        msg: "main must match origin/main, so pull or push first"
+      - sh: '[ -z "$(git tag --points-at HEAD | grep -E "{{.RELEASE_TAG}}")" ]'
+        msg: "HEAD already has a release tag of this module"
+      # From v2 on, Go only finds the version under a module path that ends in it.
+      - sh: |
+          major="$(echo "{{.NEXT}}" | sed -E 's/.*v([0-9]+)\..*/\1/')"
+          [ "$major" -lt 2 ] || grep -q "^module .*/v$major\$" "./{{.MODULE}}/go.mod"
+        msg: "The module path in go.mod must end in the major version of {{.NEXT}}"
+    prompt: "Tag {{.NEXT}} after {{.LATEST | default \"no release\"}} and push it to origin?"
+    cmds:
+      - git tag {{.NEXT}} -m "Release {{.NEXT}}"
+      # A tag left behind by a failed push would block the next try and count as the latest release.
+      - git push origin {{.NEXT}} || { git tag -d {{.NEXT}}; exit 1; }
+
   check:
     desc: "Run fmt, vet, modernize, test, lint, then vuln"
     cmds:

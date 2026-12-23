@@ -21,6 +21,7 @@ Thank you for helping with the client. This guide explains how to work on it and
 - [Documentation](#documentation)
 - [Commit Messages](#commit-messages)
 - [Pull Requests](#pull-requests)
+- [Semantic Releases](#semantic-releases)
 - [AI-Assisted Contributions](#ai-assisted-contributions)
 - [License](#license)
 
@@ -194,6 +195,34 @@ The project uses [Conventional Commits](https://www.conventionalcommits.org) wit
   ```
 
 - State in the body that `task check` passes. Every CI check must pass too.
+
+## Semantic Releases
+
+Versions follow [Semantic Versioning](https://semver.org). Fixes go in patch releases and new API in minor releases. Only a breaking change takes a major release, and that holds in v0 too.
+
+The core module and the `websocket` module have versions of their own. The tags of the core module look like `v0.1.0`, and those of the other one like `websocket/v0.1.0`. A change to one module does not need a release of the other.
+
+From v2 on, the path of a module ends in the major version, as [Go's guide to major versions](https://go.dev/doc/modules/major-version) describes. Before tagging v2, change the path in the module's `go.mod` and in every import of the module.
+
+Maintainers release from an up-to-date `main` with these tasks. `MODULE=websocket` selects the nested module.
+
+| Task | Next version |
+| --- | --- |
+| `task tag:bump-patch` | `vX.Y.Z` |
+| `task tag:bump-minor` | `vX.Y.0` |
+| `task tag:bump-major` | `vX.0.0` |
+
+Each finds the module's latest release tag on origin and asks before it tags the next version. Then it pushes the tag. It refuses to tag in these cases:
+
+- The branch is not `main`.
+- The tree has changes.
+- `main` differs from origin's.
+- The commit already has a release tag of the module.
+- The version is v2 or higher, and the module path does not end in it.
+
+The Release workflow runs every test, including those against brokers. Then it asks the Go module proxy and pkg.go.dev for the new version.
+
+On every push to `main` and for every release of the core module, the Update Changelog workflow opens a pull request with the changelog that git-cliff writes from the commits. The changelog has a section for each release of the core module. An entry with a scope, such as `websocket`, names it.
 
 ## AI-Assisted Contributions
 

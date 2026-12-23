@@ -1,0 +1,69 @@
+---
+name: Update Changelog
+
+on:
+  push:
+    branches:
+      - main
+    # A release gets its section when it is tagged.
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+    paths-ignore:
+      - CHANGELOG.md
+  workflow_dispatch: {}
+
+permissions:
+  contents: read # Set default read-only permissions
+
+# Every run writes to the same pull request.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  changelog:
+    name: Generate Changelog
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # For committing changelog
+      pull-requests: write # For creating PR
+    steps:
+      - name: Harden the Runner (Step Security)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Generate Changelog
+        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
+        env:
+          OUTPUT: CHANGELOG.md
+
+      - name: Create Pull Request for Changelog
+        id: create_pr
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        # zizmor: ignore[superfluous-actions] the action commits through the API, which signs the commit, as gh pr create cannot.
+        with:
+          branch: docs/update-changelog
+          sign-commits: true
+          title: "docs(changelog): update changelog"
+          commit-message: "docs(changelog): update changelog"
+          body: "Automated changelog update"
+          delete-branch: true
+
+      # A repository without auto-merge refuses the first command.
+      - name: Merge the Pull Request
+        if: steps.create_pr.outputs.pull-request-number
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.create_pr.outputs.pull-request-head-sha }}
+          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number }}
+        run: |
+          gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_NUMBER" ||
+            gh pr merge --squash --match-head-commit "$HEAD_SHA" "$PR_NUMBER"
