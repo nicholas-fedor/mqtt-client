@@ -66,7 +66,7 @@ CI runs the tests on Linux, macOS and Windows. It also runs golangci-lint, gosec
 
 ## Modules
 
-The repository holds more than one Go module. The core module is at the root and depends on nothing but the standard library. A part that needs another dependency is a nested module with its own `go.mod`. Go commands stop at the edge of a module, so each task runs in every module.
+The repository holds more than one Go module. The core module is at the root and depends on nothing but the standard library. A part that needs another dependency is a nested module with its own `go.mod`. Go commands stop at the edge of a module, so each task runs in every module. The CI workflows name the modules, so a new one is added to each of them.
 
 ## Packages
 
@@ -89,7 +89,7 @@ An option that a connection cannot carry is an error. Never drop one silently.
 
 ### Dependencies
 
-Production code in the core module imports only the standard library and the module's own packages. `packet` and `filestore` import nothing of the module. Tests may also import testify. depguard enforces these rules.
+Production code in the core module imports only the standard library and the module's own packages. The `websocket` module does not import the core module, so each can be updated on its own. `packet` and `filestore` import nothing of the module. Tests may also import testify. depguard enforces these rules.
 
 ### Untrusted Input
 

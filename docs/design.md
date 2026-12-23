@@ -21,6 +21,7 @@ This document explains how the client is built and why.
   - [Noticing a Dead Connection](#noticing-a-dead-connection)
   - [Ending a Connection](#ending-a-connection)
   - [Authenticating](#authenticating)
+  - [Connecting Over WebSocket](#connecting-over-websocket)
 - [Sessions](#sessions)
   - [Decisions Without Goroutines](#decisions-without-goroutines)
   - [Changes Before Packets](#changes-before-packets)
@@ -142,7 +143,7 @@ A broker can accept the client at the moment when the client gives up. It would 
 
 Each connection has a goroutine that reads and one that writes. The one that reads waits for nothing but the connection. If it waited for the writer, a broker that stops reading until its own packets are read would bring both sides to a halt.
 
-Packets for the broker go through a buffer. The writer takes all of it in one write, so many small packets cost one system call. A write always holds whole packets. That lets a transport with message boundaries carry them.
+Packets for the broker go through a buffer. The writer takes all of it in one write, so small packets share a system call. A write always holds whole packets. That lets a transport with message boundaries carry them.
 
 ### Noticing a Dead Connection
 
@@ -165,6 +166,20 @@ When the broker breaks the protocol, 5.0 lets the client say so in the DISCONNEC
 The application supplies the method of an enhanced authentication, and the client carries the data. An exchange never overlaps another one, so a method can keep state without a lock.
 
 A broker that accepts the client without naming the method has skipped the authentication. The client refuses that connection, because a method such as SCRAM also proves the identity of the broker.
+
+### Connecting Over WebSocket
+
+The `websocket` module only makes a dial function, and the client sees an ordinary connection. Neither one imports the other, so each can be updated on its own.
+
+The packets of a write go out as one binary message, or as several of up to 16 KiB. The answer to a ping of the server has to wait for the end of a message, and one large message on a slow connection would hold it up for too long. Both specifications allow a packet to begin in one message and end in the next. The broker can do that too, so a read does not show where a message ends.
+
+A read returns at most 4 KiB. The library underneath fills the whole buffer first, and a large message on a slow connection would look like a broker that sends nothing.
+
+A server that does not select the `mqtt` subprotocol speaks WebSocket for some other purpose. The specifications ask this of the server, and the client checks it before it sends a password there.
+
+WebSocket has a closing handshake of its own. The client closes a connection only when it is done with it, so it waits no longer than a second for the server. It then closes the network connection. A server that never sends the rest of a message could hold up a read for ever otherwise.
+
+The connection starts as an HTTP request, and the server can redirect it. The client does not follow a redirect from TLS to a URL without it, because the password would then go over the network in the clear. The errors of the request do not hold the URL, since that can have a token.
 
 ## Sessions
 
@@ -251,6 +266,8 @@ A client without a handler cannot subscribe, since the messages would go nowhere
 ### Which Errors End an Attempt
 
 `Connect` tries again after an error of the network, a broker that does not answer, and a refusal that says that the broker is too busy. Nothing has to change for the next attempt to succeed. A wrong password, a certificate that does not check out or a server that does not speak MQTT needs someone to act, so the call returns at once.
+
+A dial function can know more about an error than the client. Its error can therefore say whether another attempt is of any use, and the client believes it. Over WebSocket, a wrong path gives status 404 and ends the attempts.
 
 After the first connection the client tries again after every error. The broker has accepted it before, so a refusal can be the fault of a broker that is starting up. Each failed attempt goes to `OnError`.
 

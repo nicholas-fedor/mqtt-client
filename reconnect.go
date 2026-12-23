@@ -13,8 +13,15 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// networkError is an error of the network, or of a broker that does not answer. The next attempt to connect
-// can succeed without a change by anyone.
+// permanentError is an error of a dial function that says whether another attempt can succeed.
+type permanentError interface {
+	error
+	// Permanent reports whether every further attempt fails in the same way.
+	Permanent() bool
+}
+
+// networkError is an error of the network or of the dial function, or a broker that does not answer. As a rule, the
+// next attempt to connect can succeed without a change by anyone.
 type networkError struct {
 	// err is the error.
 	err error
@@ -67,7 +74,7 @@ func isPassing(failure error) bool {
 	if !refused {
 		_, network := errors.AsType[*networkError](failure)
 
-		return network && !isMismatch(failure)
+		return network && !isFinal(failure)
 	}
 
 	switch refusal.Code {
@@ -76,6 +83,22 @@ func isPassing(failure error) bool {
 	default:
 		return false
 	}
+}
+
+// isFinal reports whether another attempt to open the network connection is of no use.
+//
+// Parameters:
+//   - failure: the error.
+//
+// Returns:
+//   - bool: what the error of the dial function says. When it says nothing, true if TLS failed because the broker and
+//     the client do not fit.
+func isFinal(failure error) bool {
+	if permanent, ok := errors.AsType[permanentError](failure); ok {
+		return permanent.Permanent()
+	}
+
+	return isMismatch(failure)
 }
 
 // isTakeover reports whether another client with the same client identifier has taken the place of this one.

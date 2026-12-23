@@ -28,6 +28,13 @@ jobs:
   gosec:
     name: Run gosec Scanner
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Go commands stop at the edge of a module.
+        module:
+          - .
+          - websocket
     permissions:
       contents: read # For checking out the code
       security-events: write # For uploading the gosec results to code scanning
@@ -46,32 +53,41 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           cache: true
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: ${{ matrix.module }}/go.sum
           go-version-file: go.mod
 
       # gosec runs through golangci-lint so that the lint config's exclusions and nolint directives apply.
       # The lint workflow fails on gosec findings, so this scan only reports them.
-      # The empty path mode replaces the config's absolute paths with paths from the repository root,
-      # which code scanning matches against the repository's files.
+      # The empty path mode and the prefix replace the config's absolute paths with paths from the
+      # repository root, which code scanning matches against the repository's files.
       - name: Run gosec Through golangci-lint
         uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           args: >-
-            --config=build/golangci-lint/golangci-lint.yaml
+            --config=${{ github.workspace }}/build/golangci-lint/golangci-lint.yaml
             --enable-only=gosec
             --issues-exit-code=0
             --path-mode=
-            --output.sarif.path=${{ env.OUTPUT_FILE }}
+            --path-prefix=${{ matrix.module }}
+            --output.sarif.path=${{ github.workspace }}/${{ env.OUTPUT_FILE }}
+          working-directory: ${{ matrix.module }}
 
       - name: Upload SARIF file
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ env.OUTPUT_FILE }}
-          category: gosec-sarif
+          category: gosec-sarif-${{ matrix.module }}
 
   govulncheck:
     name: Run govulncheck Scanner
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Go commands stop at the edge of a module.
+        module:
+          - .
+          - websocket
     permissions:
       contents: read # For govulncheck to check out the code
       security-events: write # For uploading the govulncheck results to code scanning
@@ -88,9 +104,11 @@ jobs:
           output-format: sarif
           output-file: ${{ env.OUTPUT_FILE }}
           go-version-file: "go.mod"
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+          work-dir: ${{ matrix.module }}
 
       - name: Upload SARIF file
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ env.OUTPUT_FILE }}
-          category: govulncheck-sarif
+          category: govulncheck-sarif-${{ matrix.module }}

@@ -68,7 +68,6 @@ linters:
             - "!$test"
           allow:
             - $gostd
-            - github.com/nicholas-fedor/mqtt-client
             - github.com/coder/websocket
         # The tests may also import testify.
         tests:

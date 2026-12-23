@@ -17,6 +17,12 @@ These are the sources behind the client. [Provenance](provenance.md) says which 
 | --- | --- | --- |
 | Eclipse Mosquitto | <https://github.com/eclipse-mosquitto/mosquitto> | How a broker refuses a protocol version and which sessions it saves |
 
+## Libraries
+
+| Name | Source | Role |
+| --- | --- | --- |
+| coder/websocket | <https://github.com/coder/websocket> | Carries the connections of the `websocket` module |
+
 ## Operating Systems
 
 | Name | Document | Role |

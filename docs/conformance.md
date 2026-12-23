@@ -108,6 +108,9 @@ Each row names the tests that fail when the client breaks the requirement.
 | 4.12.1 | 1 | `TestAuthentication` |
 | 4.12.1 | 2 | `TestReauthenticationFails` |
 | 4.13.2 | 1 | `TestConnectRefusal`, `TestTransportDisconnectByTheBroker` |
+| 6.0.0 | 1 | `TestWrite`, `TestReadText` |
+| 6.0.0 | 2 | `TestRead` |
+| 6.0.0 | 3 | `TestDialer` |
 
 ### MQTT 3.1.1 for a Client
 
@@ -160,6 +163,9 @@ Each row names the tests that fail when the client breaks the requirement.
 | 4.7.3 | 1 to 3 | `TestValidateTopicFilter`, `TestValidateTopicName` |
 | 4.8.0 | 1 | `TestTransportEnds` |
 | 4.8.0 | 2 | `TestStoreFailsForAnAnswer` |
+| 6.0.0 | 1 | `TestWrite`, `TestReadText` |
+| 6.0.0 | 2 | `TestRead` |
+| 6.0.0 | 3 | `TestDialer` |
 | 7.0.0 | 2 | `TestPublish` |
 | 7.1.2 | 1 | `TestConnectOverTCP` |
 

@@ -31,6 +31,13 @@ jobs:
   lint:
     name: Run Golangci-lint
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Go commands stop at the edge of a module.
+        module:
+          - .
+          - websocket
     permissions:
       contents: read # For checking out the code
       pull-requests: read # For golangci-lint to read the pull request
@@ -50,11 +57,12 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           cache: true
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: ${{ matrix.module }}/go.sum
           go-version-file: go.mod
 
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
-          args: --timeout=5m --config=build/golangci-lint/golangci-lint.yaml
+          args: --timeout=5m --config=${{ github.workspace }}/build/golangci-lint/golangci-lint.yaml
           only-new-issues: false
+          working-directory: ${{ matrix.module }}

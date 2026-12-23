@@ -217,10 +217,13 @@ go get github.com/nicholas-fedor/mqtt-client/websocket
 
 ```go
 client, err := mqtt.New(mqtt.Config{
-    Address: "broker.example.com",
-    Dial:    websocket.Dialer("wss://broker.example.com/mqtt", websocket.Options{}),
+    Dial: websocket.Dialer("wss://broker.example.com/mqtt", websocket.Options{}),
 })
 ```
+
+- The URL takes the place of `Address`. Its scheme is `ws`, or `wss` for TLS.
+- `Options.HTTPClient` holds the settings for TLS and a proxy. Leave `TLS` in the configuration empty.
+- `Options.Header` adds fields to the HTTP request, such as a token.
 
 ### Protocol Versions
 

@@ -6,6 +6,7 @@ package mqtt
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -23,6 +24,15 @@ import (
 
 // serverBusy is a refusal that can pass.
 var serverBusy = refusedWith(0x89)
+
+// stubError is an error of a dial function that says whether it is permanent.
+type stubError bool
+
+// Error describes the error.
+func (p stubError) Error() string { return "stub" }
+
+// Permanent reports whether the error is permanent.
+func (p stubError) Permanent() bool { return bool(p) }
 
 // record notes what happens to a client.
 type record struct {
@@ -501,6 +511,9 @@ func TestIsPassing(t *testing.T) {
 	}
 
 	assert.True(t, isPassing(&networkError{err: errNoAnswer}))
+	assert.True(t, isPassing(&networkError{err: stubError(false)}))
+	assert.False(t, isPassing(&networkError{err: fmt.Errorf("dial: %w", stubError(true))}))
+	assert.True(t, isPassing(&networkError{err: errors.Join(stubError(false), tls.RecordHeaderError{Msg: "not TLS"})}))
 	assert.False(t, isPassing(errStub))
 	assert.False(t, isPassing(&networkError{err: &tls.CertificateVerificationError{Err: errStub}}))
 	assert.False(t, isPassing(&networkError{err: tls.RecordHeaderError{Msg: "not TLS"}}))

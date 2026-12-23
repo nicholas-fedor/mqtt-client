@@ -34,6 +34,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Go commands stop at the edge of a module.
+        module:
+          - .
+          - websocket
         platform:
           - macos-latest
           - windows-2025
@@ -54,13 +58,15 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           cache: true
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: ${{ matrix.module }}/go.sum
           go-version-file: go.mod
 
       - name: Install Dependencies
+        working-directory: ${{ matrix.module }}
         run: go mod download
 
       - name: Run Tests
+        working-directory: ${{ matrix.module }}
         run: |
           go test -race -timeout 5m -v -coverprofile="coverage.out" -covermode atomic ./...
 
