@@ -132,7 +132,7 @@ Each production file has a white-box test file. A package can also have the othe
 | `<pkg>_example_test.go` | Examples of a public package's API |
 
 - **Style:** tests are table-driven with `t.Run` and call `t.Parallel()` wherever it is safe. Every test, table and helper has a doc comment. testify's `require` makes fatal checks and `assert` the rest.
-- **Requirements:** a test that proves a requirement names its number, such as `MQTT-3.1.2-20`, in its doc comment.
+- **Requirements:** a test that proves a requirement names its number, such as `MQTT-3.1.2-20`, in its doc comment or in the name of the case.
 - **Bytes:** tests of the client compare the bytes on the connection with those of `internal/mqtttest`. It does not use `packet`, so a mistake in one shows up against the other.
 - **Time:** tests that depend on time use `testing/synctest`. No test sleeps on the real clock.
 - **Fuzzing:** a crasher stays as a regression seed under the package's `testdata/fuzz/<FuzzName>/`.

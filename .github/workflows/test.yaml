@@ -11,12 +11,14 @@ on:
       - "**/testdata/**"
       - "**/go.mod"
       - "**/go.sum"
+      - docs/conformance.md
   pull_request:
     paths:
       - "**.go"
       - "**/testdata/**"
       - "**/go.mod"
       - "**/go.sum"
+      - docs/conformance.md
 
 permissions:
   contents: read # Set default read-only permissions

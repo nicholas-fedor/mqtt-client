@@ -8,3 +8,4 @@ Each part of the client gets a row here in the change that adds it. The row name
 
 | Part | Written from |
 | --- | --- |
+| [packet](../packet) | The specifications of MQTT 5.0 and 3.1.1. How Mosquitto refuses a version gave the exception for a short CONNACK packet. |

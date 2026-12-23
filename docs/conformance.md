@@ -9,11 +9,84 @@ MQTT 5.0 and 3.1.1 number their requirements, such as `MQTT-3.1.2-20`. Section 7
 
 The counts come from the requirements lists in the appendices of both documents.
 
-## Requirements for Servers Only
-
 The number of a requirement is that of its section followed by its place in the section. `MQTT-3.1.0-2` is section 3.1.0, requirement 2.
 
-### MQTT 5.0
+## Requirements for a Client
+
+Each row names the tests that fail when the client breaks the requirement.
+
+### MQTT 5.0 for a Client
+
+| Section | Requirements | Tests |
+| --- | --- | --- |
+| 1.5.4 | 1, 2 | `TestValidateString` |
+| 1.5.4 | 3 | `TestReadKeepsAByteOrderMark` |
+| 1.5.5 | 1 | `TestVarint`, `TestSizes` |
+| 1.5.7 | 1 | `TestPropertiesRefusedOnRead`, `TestPropertiesRefusedOnWrite` |
+| 2.1.3 | 1 | `TestReadRefusesTheHeader` |
+| 2.2.1 | 2 | `TestPublish` |
+| 2.2.2 | 1 | `TestPropertiesRefusedOnRead`, `TestPublish` |
+| 3.1.2 | 1 | `TestConnect`, `TestConnectRefusedOnRead` |
+| 3.1.2 | 9, 16 to 19 | `TestConnect`, `TestConnectRefusedOnRead` |
+| 3.1.2 | 11 to 13 | `TestConnectRefusedOnRead`, `TestConnectRefusedOnWrite` |
+| 3.1.3 | 1, 3 | `TestConnect`, `TestConnectRefusedOnRead` |
+| 3.1.3 | 4 | `TestConnectRefusedOnRead`, `TestConnectRefusedOnWrite` |
+| 3.1.3 | 11, 12 | `TestConnectRefusedOnWrite`, `TestValidateString` |
+| 3.3.1 | 2, 4 | `TestPublishRefusedOnRead`, `TestPublishRefusedOnWrite` |
+| 3.3.2 | 1 | `TestPublish`, `TestPublishRefusedOnRead`, `TestPublishRefusedOnWrite` |
+| 3.3.2 | 2 | `TestPublishRefusedOnRead`, `TestPublishRefusedOnWrite` |
+| 3.3.2 | 8 | `TestFormRefusedOnRead` |
+| 3.3.2 | 13, 14, 19 | `TestFormRefusedOnWrite` |
+| 3.4.2 | 1 | `TestReasonCodePackets` |
+| 3.5.2 | 1 | `TestReasonCodePackets` |
+| 3.6.1 | 1 | `TestAck`, `TestReadRefusesTheHeader` |
+| 3.6.2 | 1 | `TestReasonCodePackets` |
+| 3.7.2 | 1 | `TestReasonCodePackets` |
+| 3.8.1 | 1 | `TestSubscribe`, `TestReadRefusesTheHeader` |
+| 3.8.3 | 1 | `TestSubscribeRefusedOnWrite`, `TestValidateTopicFilter` |
+| 3.8.3 | 2, 4 | `TestSubscribeRefusedOnRead`, `TestSubscribeRefusedOnWrite` |
+| 3.10.1 | 1 | `TestUnsubscribe`, `TestReadRefusesTheHeader` |
+| 3.10.3 | 1, 2 | `TestUnsubscribeRefusedOnRead`, `TestUnsubscribeRefusedOnWrite` |
+| 3.14.1 | 1 | `TestReadRefusesTheHeader` |
+| 3.14.2 | 1 | `TestReasonCodePackets` |
+| 3.15.1 | 1 | `TestReadRefusesTheHeader` |
+| 3.15.2 | 1 | `TestReasonCodePackets` |
+| 4.7.0 | 1 | `TestValidateTopicName` |
+| 4.7.1 | 1, 2 | `TestValidateTopicFilter`, `TestMatch` |
+| 4.7.3 | 1 to 3 | `TestValidateTopicFilter`, `TestValidateTopicName` |
+| 4.8.2 | 1, 2 | `TestValidateTopicFilter` |
+
+### MQTT 3.1.1 for a Client
+
+| Section | Requirements | Tests |
+| --- | --- | --- |
+| 1.5.3 | 1, 2 | `TestValidateString` |
+| 1.5.3 | 3 | `TestReadKeepsAByteOrderMark` |
+| 2.2.2 | 1 | `TestReadRefusesTheHeader` |
+| 2.3.1 | 1 | `TestPublishRefusedOnWrite`, `TestSubscribeRefusedOnWrite`, `TestUnsubscribeRefusedOnWrite` |
+| 2.3.1 | 5 | `TestPublish` |
+| 3.1.2 | 9, 11, 18 to 21 | `TestConnect`, `TestConnectRefusedOnRead` |
+| 3.1.2 | 13 to 15, 22 | `TestConnectRefusedOnRead`, `TestConnectRefusedOnWrite` |
+| 3.1.3 | 1, 3 | `TestConnect`, `TestConnectRefusedOnRead` |
+| 3.1.3 | 4 | `TestConnectRefusedOnRead`, `TestConnectRefusedOnWrite` |
+| 3.1.3 | 7 | `TestConnectRefusedOnWrite` |
+| 3.1.3 | 10, 11 | `TestConnectRefusedOnWrite`, `TestValidateString` |
+| 3.3.1 | 2, 4 | `TestPublishRefusedOnRead`, `TestPublishRefusedOnWrite` |
+| 3.3.2 | 1 | `TestPublish`, `TestPublishRefusedOnRead`, `TestPublishRefusedOnWrite` |
+| 3.3.2 | 2 | `TestPublishRefusedOnRead`, `TestPublishRefusedOnWrite` |
+| 3.6.1 | 1 | `TestAck`, `TestReadRefusesTheHeader` |
+| 3.8.1 | 1 | `TestSubscribe`, `TestReadRefusesTheHeader` |
+| 3.8.3 | 1 | `TestSubscribeRefusedOnWrite`, `TestValidateTopicFilter` |
+| 3.8.3 | 3 | `TestSubscribeRefusedOnRead`, `TestSubscribeRefusedOnWrite` |
+| 3.10.1 | 1 | `TestUnsubscribe`, `TestReadRefusesTheHeader` |
+| 3.10.3 | 1, 2 | `TestUnsubscribeRefusedOnRead`, `TestUnsubscribeRefusedOnWrite` |
+| 4.7.1 | 1 | `TestValidateTopicName` |
+| 4.7.1 | 2, 3 | `TestValidateTopicFilter`, `TestMatch` |
+| 4.7.3 | 1 to 3 | `TestValidateTopicFilter`, `TestValidateTopicName` |
+
+## Requirements for Servers Only
+
+### MQTT 5.0 for Servers
 
 | Section | Requirements |
 | --- | --- |
@@ -48,7 +121,7 @@ The number of a requirement is that of its section followed by its place in the 
 | 4.13.1 | 1 |
 | 6.0.0 | 4 |
 
-### MQTT 3.1.1
+### MQTT 3.1.1 for Servers
 
 | Section | Requirements |
 | --- | --- |
