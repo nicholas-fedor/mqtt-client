@@ -250,13 +250,12 @@ func TestConnectKeepsTheClientID(t *testing.T) {
 				request := broker.Receive()
 				broker.Close()
 
-				assert.Equal(t, connectTo(version, client.opener.clientID), request)
-				assert.Regexp(t, "^[0-9a-zA-Z]{23}$", client.opener.clientID)
-
 				broker = network.Accept()
 				broker.Expect(request)
 				broker.Send(acceptedIn(version))
 				require.NoError(t, <-result)
+				assert.Regexp(t, "^[0-9a-zA-Z]{23}$", client.opener.clientID)
+				assert.Equal(t, connectTo(version, client.opener.clientID), request)
 			})
 		})
 	}

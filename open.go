@@ -210,12 +210,6 @@ func (o *opener) negotiate(ctx context.Context) (*handshake, error) {
 //   - *handshake: the connection.
 //   - error: the reason why there is no connection, or nil.
 func (o *opener) open(ctx context.Context, version Version, credentials Credentials) (*handshake, error) {
-	if o.clientID == "" && (version == V311 || o.config.SessionExpiry > 0) {
-		// 3.1.1 does not tell the client what the broker chose. A session that is to last needs a client identifier
-		// that the client knows even when the answer of the broker gets lost. Nobody could end that session otherwise.
-		o.clientID = newClientID()
-	}
-
 	opened, err := o.shake(ctx, version, credentials)
 	if err == nil {
 		return opened, nil
@@ -247,6 +241,8 @@ func (o *opener) open(ctx context.Context, version Version, credentials Credenti
 //   - error: the reason why there is no connection, or nil.
 func (o *opener) shake(ctx context.Context, version Version, credentials Credentials) (*handshake, error) {
 	connect := o.config.connect(version, o.clientID, credentials)
+
+	o.clientID = connect.ClientID
 
 	if o.exchanger != nil && version == V5 {
 		err := o.exchanger.begin(ctx)

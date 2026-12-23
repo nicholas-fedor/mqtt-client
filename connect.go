@@ -28,11 +28,11 @@ func newClientID() string {
 //
 // Parameters:
 //   - version: the version of the connection.
-//   - clientID: the client identifier. An empty one lets the broker choose.
+//   - clientID: the client identifier, or an empty one when nobody has chosen it yet.
 //   - credentials: the user name and the password.
 //
 // Returns:
-//   - *packet.Connect: the packet. It has properties.
+//   - *packet.Connect: the packet. It has properties. Its client identifier is empty when the broker is to choose.
 func (c *Config) connect(version Version, clientID string, credentials Credentials) *packet.Connect {
 	properties := new(packet.Properties)
 
@@ -60,6 +60,12 @@ func (c *Config) connect(version Version, clientID string, credentials Credentia
 	// A new session that is to last does not begin with a clean start. In 3.1.1 such a session ends with the
 	// connection, and in 5.0 a broker can lose it when it restarts.
 	clean := c.SessionExpiry == 0
+
+	if clientID == "" && (version == V311 || !clean) {
+		// 3.1.1 does not tell the client what the broker chose. A session that is to last needs a client identifier
+		// that the client knows even when the answer of the broker gets lost. Nobody could end that session otherwise.
+		clientID = newClientID()
+	}
 
 	connect := &packet.Connect{
 		Will: nil, Properties: properties, ClientID: clientID, Username: nil, Password: credentials.Password,

@@ -80,6 +80,19 @@ func TestConfigWithoutAddress(t *testing.T) {
 	assert.Empty(t, client.config.Address)
 }
 
+// TestConfigWithoutClientID proves that no kind of session needs a client identifier in the configuration.
+func TestConfigWithoutClientID(t *testing.T) {
+	t.Parallel()
+
+	for _, version := range []Version{0, V5, V311} {
+		for _, expiry := range []time.Duration{0, time.Hour} {
+			client, err := New(Config{Address: "b", Version: version, SessionExpiry: expiry})
+			require.NoError(t, err, "%v, %v", version, expiry)
+			assert.Empty(t, client.config.ClientID)
+		}
+	}
+}
+
 // TestConfigRefused proves that a configuration that cannot work is refused before the client connects.
 func TestConfigRefused(t *testing.T) {
 	t.Parallel()
