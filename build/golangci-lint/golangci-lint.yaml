@@ -3710,6 +3710,8 @@ linters:
         - .WithMessage(
         - .WithMessagef(
         - .WithStack(
+        # The causes of this module's contexts are its own errors.
+        - context.Cause(
       # An array of strings that specify regular expressions of signatures to ignore.
       # Default: []
       # ignore-sig-regexps:

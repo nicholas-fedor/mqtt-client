@@ -14,6 +14,13 @@ This document explains how the client is built and why.
   - [Strict Writing and Tolerant Reading](#strict-writing-and-tolerant-reading)
   - [Reading a Packet](#reading-a-packet)
   - [Writing a Packet](#writing-a-packet)
+- [Connections](#connections)
+  - [Choosing the Version](#choosing-the-version)
+  - [Opening a Connection](#opening-a-connection)
+  - [Reading and Writing](#reading-and-writing)
+  - [Noticing a Dead Connection](#noticing-a-dead-connection)
+  - [Ending a Connection](#ending-a-connection)
+  - [Authenticating](#authenticating)
 
 ## Principles
 
@@ -86,3 +93,47 @@ After an error the reader returns the same error for good. The connection has to
 ### Writing a Packet
 
 The length of a packet comes before its fields but is known after them. The fields are written first, and the length is then inserted in front. That moves only the header, because the payload is appended last.
+
+## Connections
+
+### Choosing the Version
+
+The client tries 5.0 first. It tries 3.1.1 only when the broker refuses the version in so many words. A connection that closes without a CONNACK packet is an error and no reason to fall back. A wrong port or a broken proxy looks the same, and a second attempt with other rules would hide that.
+
+The version that worked is the first one for the next connection. A version in the configuration is the only one.
+
+The options that only 5.0 has still go into the CONNECT packet of 3.1.1. Writing the packet then fails, so none of them can be lost on the way. The limits that the client keeps on its own side are left out instead, since they hold without the broker.
+
+### Opening a Connection
+
+One limit covers the whole attempt. That includes the credentials function, the TLS handshake and a second attempt with the other version. When it passes, the connection is closed, which ends any read or write. Deadlines on the connection would not do, because a connection from the dial function can lack them.
+
+A refusal by the broker returns at once with its reason code.
+
+A broker can accept the client at the moment when the client gives up. It would then publish the will of a client that never got to work. The client therefore sends a DISCONNECT packet before it closes, unless the broker does not have the CONNECT packet yet. Both versions allow that before the CONNACK packet. A broker that does not read gets a second for it.
+
+### Reading and Writing
+
+Each connection has a goroutine that reads and one that writes. The one that reads waits for nothing but the connection. If it waited for the writer, a broker that stops reading until its own packets are read would bring both sides to a halt.
+
+Packets for the broker go through a buffer. The writer takes all of it in one write, so many small packets cost one system call. A write always holds whole packets. That lets a transport with message boundaries carry them.
+
+### Noticing a Dead Connection
+
+A timer sends a PINGREQ packet after three quarters of the keep alive in which the client sent nothing or the broker sent nothing. The broker then has the ping timeout to send something. Any bytes will do, because a broker that is sending is alive.
+
+A large message on a slow connection can hold up the PINGREQ packet. The broker therefore gets extra time in proportion to the size of the write that is under way, at 4 KiB per second. When the PINGREQ packet is in that write itself, the ping timeout starts at the end of the write.
+
+### Ending a Connection
+
+The first reason for the end of a connection is the one that counts. What follows from it, such as an error of a closed connection, does not replace it. It does not hold back a DISCONNECT packet that waits to be written either.
+
+When the client ends a connection, the DISCONNECT packet is the last one. The client then waits up to a second for the broker to close. Closing first can reset the connection while the broker still sends, and the reset can destroy the packet before the broker reads it. The broker would then publish the will.
+
+When the broker breaks the protocol, 5.0 lets the client say so in the DISCONNECT packet. 3.1.1 has only the packet for a normal end, which would withdraw the will. The client then closes without one.
+
+### Authenticating
+
+The application supplies the method of an enhanced authentication, and the client carries the data. An exchange never overlaps another one, so a method can keep state without a lock.
+
+A broker that accepts the client without naming the method has skipped the authentication. The client refuses that connection, because a method such as SCRAM also proves the identity of the broker.

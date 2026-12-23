@@ -1,0 +1,216 @@
+// Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
+// SPDX-License-Identifier: Apache-2.0
+
+package mqtt
+
+import (
+	"cmp"
+	"context"
+	"crypto/tls"
+	"fmt"
+	"math"
+	"net"
+	"strings"
+	"time"
+
+	"github.com/nicholas-fedor/mqtt-client/packet"
+)
+
+// Config holds the settings of a [Client]. Only the address or a dial function is required.
+type Config struct {
+	// Credentials returns the user name and the password for each connection. It takes the place of
+	// Username and Password. An error fails that attempt to connect.
+	Credentials func(ctx context.Context) (Credentials, error)
+	// Dial opens the connection in the place of a TCP dialer. It gets "tcp" and the address with its
+	// port, and it has to return when the context ends. The connection must outlive the context. With
+	// TLS set, the client runs TLS over the connection.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+	// OnConnect is called after each connection. The hooks run one at a time, and a hook can call any
+	// method of the client.
+	OnConnect func(connection Connection)
+	// OnDisconnect is called after each connection has ended. The reason is nil when the application
+	// ended it.
+	OnDisconnect func(reason error)
+	// Authenticator carries out an enhanced authentication. Only 5.0 has it.
+	Authenticator Authenticator
+	// TLS turns on TLS. An empty configuration checks the certificate of the broker against the
+	// certificate authorities of the system.
+	TLS *tls.Config
+	// Will is the message that the broker publishes when the connection fails, or nil.
+	Will *Will
+	// Address is the host of the broker, with or without a port. The default port is 1883, or 8883 with
+	// TLS. It can be empty when Dial knows where to connect to.
+	Address string
+	// ClientID identifies the client and its session. Without one the broker or the client chooses it.
+	ClientID string
+	// Username is the user name, or empty for none.
+	Username string
+	// Password is the password, or nil for none. 3.1.1 allows one only with a user name.
+	Password Secret
+	// UserProperties holds user properties for the broker. Only 5.0 has them.
+	UserProperties []UserProperty
+	// KeepAlive is the longest time that the client is silent, in whole seconds. The broker can choose
+	// another. The default is 60 seconds, and [NoKeepAlive] turns it off.
+	KeepAlive time.Duration
+	// ConnectTimeout bounds each attempt to connect. The default is 30 seconds.
+	ConnectTimeout time.Duration
+	// PingTimeout is how long the client waits for a broker that does not react before it gives up the
+	// connection. The default is 10 seconds.
+	PingTimeout time.Duration
+	// MaximumPacketSize is the largest packet that the client accepts, in bytes. The default is no
+	// limit. A larger packet ends the connection. On 3.1.1 the broker does not learn the limit.
+	MaximumPacketSize uint32
+	// Version is the only version to use. Without one the client tries 5.0 and then, when the broker
+	// refuses that version, 3.1.1.
+	Version Version
+	// RequestResponseInformation asks the broker for a [Connection.ResponseInformation]. Only 5.0 has
+	// it.
+	RequestResponseInformation bool
+	// OmitProblemInformation asks the broker to leave out the reasons of its refusals. 3.1.1 has no
+	// such reasons.
+	OmitProblemInformation bool
+}
+
+// Credentials holds a user name and a password.
+type Credentials struct {
+	// Username is the user name, or empty for none.
+	Username string
+	// Password is the password, or nil for none.
+	Password Secret
+}
+
+// NoKeepAlive is the [Config.KeepAlive] that turns the keep alive off. The client then does not notice
+// when a connection dies in silence.
+const NoKeepAlive time.Duration = -1
+
+// The defaults of the configuration.
+const (
+	defaultKeepAlive      = 60 * time.Second
+	defaultConnectTimeout = 30 * time.Second
+	defaultPingTimeout    = 10 * time.Second
+)
+
+// maxKeepAlive is the longest keep alive that a CONNECT packet can hold.
+const maxKeepAlive = math.MaxUint16 * time.Second
+
+// checkOptions checks the options that do not go into the CONNECT packet as they are.
+//
+// Returns:
+//   - error: an [ErrConfig] that says what is wrong, or nil.
+func (c *Config) checkOptions() error {
+	switch {
+	case c.Credentials != nil && (c.Username != "" || c.Password != nil):
+		return fmt.Errorf("%w: both Credentials and a user name or password", ErrConfig)
+	case c.Authenticator != nil && c.Authenticator.Method() == "":
+		return fmt.Errorf("%w: authentication method without a name", ErrConfig)
+	case c.Will != nil && (c.Will.Delay < 0 || c.Will.Expiry < 0):
+		return fmt.Errorf("%w: negative delay or expiry of the will", ErrConfig)
+	default:
+		return nil
+	}
+}
+
+// defaultPort returns the port of an address that has none.
+//
+// Returns:
+//   - string: the port.
+func (c *Config) defaultPort() string {
+	if c.TLS == nil {
+		return "1883"
+	}
+
+	return "8883"
+}
+
+// prepare fills in the defaults and checks the configuration.
+//
+// Returns:
+//   - error: an [ErrConfig] that says what is wrong, or nil.
+func (c *Config) prepare() error {
+	err := c.prepareAddress()
+	if err != nil {
+		return err
+	}
+
+	err = c.prepareTimes()
+	if err != nil {
+		return err
+	}
+
+	err = c.checkOptions()
+	if err != nil {
+		return err
+	}
+
+	version := c.versions(0)[0]
+	credentials := Credentials{Username: c.Username, Password: c.Password}
+
+	// Writing the packet checks everything that goes into it.
+	_, err = packet.Append(nil, version, c.connect(version, c.ClientID, credentials))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrConfig, err)
+	}
+
+	if c.Credentials == nil {
+		// In a function, the password does not show when the client is printed.
+		c.Credentials = func(context.Context) (Credentials, error) { return credentials, nil }
+		c.Password = nil
+	}
+
+	return nil
+}
+
+// prepareAddress checks the address and adds the default port. It also gives TLS the name of the host.
+//
+// Returns:
+//   - error: an [ErrConfig] that says what is wrong, or nil.
+func (c *Config) prepareAddress() error {
+	switch {
+	case c.Address == "" && c.Dial != nil:
+		return nil
+	case c.Address == "":
+		return fmt.Errorf("%w: no address", ErrConfig)
+	case strings.Contains(c.Address, "://"):
+		return fmt.Errorf("%w: address %q is a URL and not a host with a port", ErrConfig, c.Address)
+	default:
+	}
+
+	host, port, err := net.SplitHostPort(c.Address)
+	if err != nil {
+		// Without a port, an IPv6 address can have brackets around it.
+		host = strings.TrimSuffix(strings.TrimPrefix(c.Address, "["), "]")
+	}
+
+	c.Address = net.JoinHostPort(host, cmp.Or(port, c.defaultPort()))
+
+	if c.TLS != nil && c.TLS.ServerName == "" {
+		c.TLS = c.TLS.Clone()
+		c.TLS.ServerName = host
+	}
+
+	return nil
+}
+
+// prepareTimes checks the times and fills in their defaults.
+//
+// Returns:
+//   - error: an [ErrConfig] that says what is wrong, or nil.
+func (c *Config) prepareTimes() error {
+	c.KeepAlive = cmp.Or(c.KeepAlive, defaultKeepAlive)
+	c.ConnectTimeout = cmp.Or(c.ConnectTimeout, defaultConnectTimeout)
+	c.PingTimeout = cmp.Or(c.PingTimeout, defaultPingTimeout)
+
+	if c.KeepAlive == NoKeepAlive {
+		c.KeepAlive = 0
+	}
+
+	if c.KeepAlive < 0 || c.KeepAlive > maxKeepAlive {
+		return fmt.Errorf("%w: keep alive of %s is not between 0 and %s", ErrConfig, c.KeepAlive, maxKeepAlive)
+	}
+
+	if c.ConnectTimeout < 0 || c.PingTimeout < 0 {
+		return fmt.Errorf("%w: a timeout is negative", ErrConfig)
+	}
+
+	return nil
+}

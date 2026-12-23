@@ -1,0 +1,138 @@
+// Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
+// SPDX-License-Identifier: Apache-2.0
+
+package mqtt
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"sync/atomic"
+	"time"
+
+	"github.com/nicholas-fedor/mqtt-client/packet"
+)
+
+// stream reads the packets of a network connection and notes when bytes arrive.
+type stream struct {
+	// conn is the network connection.
+	conn net.Conn
+	// reader reads the packets. Its source is the stream.
+	reader *packet.Reader
+	// start is the time that the others count from.
+	start time.Time
+	// arrival is when the last bytes arrived.
+	arrival atomic.Int64
+	// written is when the last packet of the handshake was written.
+	written time.Duration
+	// version is the version of the connection.
+	version Version
+}
+
+// errHungUp reports the end of the connection without a DISCONNECT packet.
+var errHungUp = errors.New("broker closed the connection")
+
+// newStream returns the stream of a network connection.
+//
+// Parameters:
+//   - conn: the network connection.
+//   - version: the version of the connection.
+//   - limit: the largest packet to accept in bytes, or 0 for any size.
+//
+// Returns:
+//   - *stream: the stream.
+func newStream(conn net.Conn, version Version, limit uint32) *stream {
+	stream := &stream{conn: conn, reader: nil, start: time.Now(), arrival: atomic.Int64{}, written: 0, version: version}
+
+	stream.reader = packet.NewReader(stream, version, limit)
+
+	return stream
+}
+
+// Read reads bytes for the packet reader.
+//
+// Parameters:
+//   - data: takes the bytes.
+//
+// Returns:
+//   - int: the number of bytes.
+//   - error: the error of the connection, or nil.
+func (s *stream) Read(data []byte) (int, error) {
+	count, err := s.conn.Read(data)
+	if count > 0 {
+		s.arrival.Store(int64(s.now()))
+	}
+
+	return count, err //nolint:wrapcheck // The packet reader compares the error with io.EOF.
+}
+
+// lastArrival returns when the last bytes arrived.
+//
+// Returns:
+//   - [time.Duration]: the time since the start of the stream.
+func (s *stream) lastArrival() time.Duration {
+	return time.Duration(s.arrival.Load())
+}
+
+// lastWords returns the DISCONNECT packet that tells the broker why the client ends the connection.
+//
+// Parameters:
+//   - reason: the reason.
+//
+// Returns:
+//   - []byte: the bytes of the packet. There are none when the broker need not know the reason, or when
+//     the version has no packet for it.
+func (s *stream) lastWords(reason error) []byte {
+	reported, ok := errors.AsType[*reportedError](reason)
+	if !ok {
+		return nil
+	}
+
+	return farewell(s.version, reported.code)
+}
+
+// next reads the next packet.
+//
+// Returns:
+//   - packet.Packet: the packet.
+//   - error: the error of the connection, or a [reportedError] when the broker broke a rule.
+func (s *stream) next() (packet.Packet, error) { //nolint:ireturn // Only the first byte tells the type.
+	received, err := s.reader.Read()
+
+	switch code := packet.CodeOf(err); {
+	case err == nil:
+		return received, nil
+	case errors.Is(err, io.EOF):
+		return nil, errHungUp
+	case code != packet.UnspecifiedError:
+		return nil, &reportedError{err: err, code: code}
+	default:
+		return nil, fmt.Errorf("connection failed: %w", err)
+	}
+}
+
+// now returns the time.
+//
+// Returns:
+//   - [time.Duration]: the time since the start of the stream.
+func (s *stream) now() time.Duration {
+	return time.Since(s.start)
+}
+
+// farewell returns the DISCONNECT packet with a reason code.
+//
+// Parameters:
+//   - version: the version of the connection.
+//   - code: the reason code.
+//
+// Returns:
+//   - []byte: the bytes of the packet. There are none when 3.1.1 has no packet for the code.
+func farewell(version Version, code ReasonCode) []byte {
+	encoded, err := packet.Append(nil, version, &packet.Disconnect{Properties: nil, ReasonCode: code})
+	if err != nil {
+		return nil
+	}
+
+	return encoded
+}

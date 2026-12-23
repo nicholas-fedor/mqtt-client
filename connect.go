@@ -1,0 +1,105 @@
+// Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
+// SPDX-License-Identifier: Apache-2.0
+
+package mqtt
+
+import (
+	"cmp"
+	"crypto/rand"
+
+	"github.com/nicholas-fedor/mqtt-client/packet"
+)
+
+// maxClientID is the number of characters in a client identifier that every 3.1.1 broker accepts.
+const maxClientID = 23
+
+// newClientID returns a random client identifier.
+//
+// Returns:
+//   - string: the client identifier. It has only letters and digits.
+func newClientID() string {
+	return rand.Text()[:maxClientID]
+}
+
+// connect returns a CONNECT packet.
+//
+// An option that the version does not have goes into the packet all the same, so that writing the packet
+// fails. The exceptions are the limits of the client, which it keeps without the help of the broker.
+//
+// Parameters:
+//   - version: the version of the connection.
+//   - clientID: the client identifier. An empty one lets the broker choose, or the client on 3.1.1.
+//   - credentials: the user name and the password.
+//
+// Returns:
+//   - *packet.Connect: the packet. It has properties.
+func (c *Config) connect(version Version, clientID string, credentials Credentials) *packet.Connect {
+	properties := new(packet.Properties)
+
+	properties.UserProperties = c.UserProperties
+	properties.RequestResponseInformation = c.RequestResponseInformation
+
+	if c.Authenticator != nil {
+		properties.AuthenticationMethod = c.Authenticator.Method()
+	}
+
+	if version == V5 {
+		properties.MaximumPacketSize = c.MaximumPacketSize
+
+		if c.OmitProblemInformation {
+			properties.RequestProblemInformation = new(false)
+		}
+	} else if clientID == "" {
+		clientID = newClientID()
+	}
+
+	connect := &packet.Connect{
+		Will: nil, Properties: properties, ClientID: clientID, Username: nil, Password: credentials.Password,
+		KeepAlive: uint16(seconds(c.KeepAlive)), Version: version, CleanStart: true, //nolint:gosec // It fits.
+	}
+
+	if c.Will != nil {
+		connect.Will = c.Will.packet()
+	}
+
+	if credentials.Username != "" {
+		connect.Username = &credentials.Username
+	}
+
+	return connect
+}
+
+// versions returns the versions to try in order.
+//
+// Parameters:
+//   - last: the version of the last connection, or 0 when there was none.
+//
+// Returns:
+//   - []Version: the versions. There is at least one.
+func (c *Config) versions(last Version) []Version {
+	switch {
+	case c.Version != 0:
+		return []Version{c.Version}
+	case last == V311:
+		return []Version{V311, V5}
+	default:
+		return []Version{V5, V311}
+	}
+}
+
+// packet returns the will of a CONNECT packet.
+//
+// Returns:
+//   - *packet.Will: the will.
+func (w *Will) packet() *packet.Will {
+	properties := w.properties()
+
+	if w.Delay > 0 {
+		properties = cmp.Or(properties, new(packet.Properties))
+		properties.WillDelayInterval = seconds(w.Delay)
+	}
+
+	return &packet.Will{
+		Properties: properties, Topic: w.Topic, Payload: w.Payload, QoS: w.QoS, Retain: w.Retain,
+	}
+}
