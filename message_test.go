@@ -4,9 +4,7 @@
 package mqtt
 
 import (
-	"math"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -56,16 +54,4 @@ func TestMessageProperties(t *testing.T) {
 			assert.Equal(t, test.want, test.message.properties())
 		})
 	}
-}
-
-// TestSeconds proves that a time is rounded up, so that nothing ends early.
-func TestSeconds(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, uint32(0), seconds(0))
-	assert.Equal(t, uint32(1), seconds(1))
-	assert.Equal(t, uint32(1), seconds(time.Second))
-	assert.Equal(t, uint32(2), seconds(time.Second+1))
-	assert.Equal(t, uint32(math.MaxUint32), seconds(math.MaxUint32*time.Second))
-	assert.Equal(t, uint32(math.MaxUint32), seconds(math.MaxInt64))
 }

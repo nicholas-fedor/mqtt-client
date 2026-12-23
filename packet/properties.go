@@ -3,6 +3,11 @@
 
 package packet
 
+import (
+	"math"
+	"time"
+)
+
 // Properties holds the properties of a packet or a will. Only 5.0 has them.
 //
 // Each packet type has its own set of properties, and [Append] refuses one that does not belong. A
@@ -91,6 +96,21 @@ const (
 	// FormatUTF8 is a payload of UTF-8 encoded text.
 	FormatUTF8 PayloadFormat = 1
 )
+
+// Seconds converts a time to the whole seconds in which a property holds it.
+//
+// Parameters:
+//   - duration: the time, which is not negative.
+//
+// Returns:
+//   - uint32: the seconds, rounded up. A time that does not fit gives the largest value.
+func Seconds(duration time.Duration) uint32 {
+	if duration > math.MaxUint32*time.Second {
+		return math.MaxUint32
+	}
+
+	return uint32((duration + time.Second - 1) / time.Second) //nolint:gosec // It fits after the check.
+}
 
 // validate checks the rules that concern more than one property.
 //

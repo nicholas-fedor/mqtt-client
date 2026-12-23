@@ -55,7 +55,7 @@ func (c *Config) connect(version Version, clientID string, credentials Credentia
 
 	connect := &packet.Connect{
 		Will: nil, Properties: properties, ClientID: clientID, Username: nil, Password: credentials.Password,
-		KeepAlive: uint16(seconds(c.KeepAlive)), Version: version, CleanStart: true, //nolint:gosec // It fits.
+		KeepAlive: uint16(packet.Seconds(c.KeepAlive)), Version: version, CleanStart: true, //nolint:gosec // It fits.
 	}
 
 	if c.Will != nil {
@@ -96,7 +96,7 @@ func (w *Will) packet() *packet.Will {
 
 	if w.Delay > 0 {
 		properties = cmp.Or(properties, new(packet.Properties))
-		properties.WillDelayInterval = seconds(w.Delay)
+		properties.WillDelayInterval = packet.Seconds(w.Delay)
 	}
 
 	return &packet.Will{

@@ -5,7 +5,6 @@ package mqtt
 
 import (
 	"bytes"
-	"math"
 	"slices"
 	"time"
 
@@ -80,7 +79,7 @@ func (m *Message) properties() *packet.Properties {
 	properties.UserProperties = m.UserProperties
 
 	if m.Expiry > 0 {
-		properties.MessageExpiryInterval = new(seconds(m.Expiry))
+		properties.MessageExpiryInterval = new(packet.Seconds(m.Expiry))
 	}
 
 	if m.UTF8 {
@@ -88,19 +87,4 @@ func (m *Message) properties() *packet.Properties {
 	}
 
 	return properties
-}
-
-// seconds converts a time to the whole seconds of the protocol.
-//
-// Parameters:
-//   - duration: the time, which is not negative.
-//
-// Returns:
-//   - uint32: the seconds, rounded up. A time that does not fit gives the largest value.
-func seconds(duration time.Duration) uint32 {
-	if duration > math.MaxUint32*time.Second {
-		return math.MaxUint32
-	}
-
-	return uint32((duration + time.Second - 1) / time.Second) //nolint:gosec // It fits after the check.
 }

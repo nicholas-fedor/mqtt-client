@@ -1,0 +1,15 @@
+// Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
+// SPDX-License-Identifier: Apache-2.0
+
+package session
+
+import "github.com/nicholas-fedor/mqtt-client/packet"
+
+// Hooks holds the functions of the caller. They must not call the session.
+type Hooks struct {
+	// Refusal returns the error for a refusal by the broker. It gets the type of the packet with the
+	// refusal, the reason code, the topic or the topic filter, and the properties, which can be nil.
+	Refusal func(kind packet.Type, code packet.ReasonCode, subject string, properties *packet.Properties) error
+	// Report takes an error that no call waits for.
+	Report func(failure error)
+}

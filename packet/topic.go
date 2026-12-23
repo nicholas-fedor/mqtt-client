@@ -130,7 +130,7 @@ func checkTopicFilter(filter string) error {
 			return malformedf("topic filter needs a share name and a filter after it")
 		}
 
-		if hasWildcard(share) {
+		if HasWildcard(share) {
 			return malformedf("topic filter has a wildcard in its share name")
 		}
 
@@ -152,21 +152,21 @@ func checkTopicName(name string) error {
 		return malformedf("topic name is empty")
 	}
 
-	if hasWildcard(name) {
+	if HasWildcard(name) {
 		return malformedf("topic name has a wildcard")
 	}
 
 	return nil
 }
 
-// hasWildcard reports whether a topic holds a wildcard character.
+// HasWildcard reports whether a topic holds a wildcard character.
 //
 // Parameters:
 //   - topic: the topic.
 //
 // Returns:
 //   - bool: true when it does.
-func hasWildcard(topic string) bool {
+func HasWildcard(topic string) bool {
 	return strings.Contains(topic, singleLevel) || strings.Contains(topic, multiLevel)
 }
 
@@ -179,7 +179,7 @@ func hasWildcard(topic string) bool {
 //   - error: an [ErrMalformed] that says what is wrong, or nil.
 func checkWildcards(filter string) error {
 	for level := range strings.SplitSeq(filter, separator) {
-		if len(level) > 1 && hasWildcard(level) {
+		if len(level) > 1 && HasWildcard(level) {
 			return malformedf("topic filter has a wildcard that shares its level")
 		}
 	}

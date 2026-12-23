@@ -21,6 +21,17 @@ This document explains how the client is built and why.
   - [Noticing a Dead Connection](#noticing-a-dead-connection)
   - [Ending a Connection](#ending-a-connection)
   - [Authenticating](#authenticating)
+- [Sessions](#sessions)
+  - [Decisions Without Goroutines](#decisions-without-goroutines)
+  - [Changes Before Packets](#changes-before-packets)
+  - [Order](#order)
+  - [After a Lost Connection](#after-a-lost-connection)
+  - [After a Lost Session](#after-a-lost-session)
+  - [Messages From the Broker](#messages-from-the-broker)
+- [Session Files](#session-files)
+  - [One Journal](#one-journal)
+  - [Torn Writes and Damage](#torn-writes-and-damage)
+  - [One Program at a Time](#one-program-at-a-time)
 
 ## Principles
 
@@ -137,3 +148,61 @@ When the broker breaks the protocol, 5.0 lets the client say so in the DISCONNEC
 The application supplies the method of an enhanced authentication, and the client carries the data. An exchange never overlaps another one, so a method can keep state without a lock.
 
 A broker that accepts the client without naming the method has skipped the authentication. The client refuses that connection, because a method such as SCRAM also proves the identity of the broker.
+
+## Sessions
+
+### Decisions Without Goroutines
+
+The [session](../internal/session) package decides what to send and what a packet from the broker means. It has no goroutine, no lock and no connection, and it gets the time as an argument. A test can therefore run thousands of broken connections in a second and repeat each one exactly.
+
+Waiting is left to the client. A message has a channel that closes when its outcome is known, and the call that waits watches that channel, its context and nothing else.
+
+### Changes Before Packets
+
+A packet can promise something that has to survive a restart. A PUBREC packet promises that the client has the message. A PUBLISH packet at QoS 1 uses a packet identifier that nothing else may take. The session hands out each batch of packets together with the changes behind them. The client stores the changes first and writes the packets after that.
+
+One batch has one set of changes, so a store that flushes to the disk does so once for up to 64 KiB of packets. A message at QoS 1 that a batch sends and an earlier answer that it follows share that flush.
+
+### Order
+
+Messages go out in the order of the calls, at every QoS. A message that the broker's Receive Maximum holds back therefore holds up a later one at QoS 0 too. Nothing else waits for it. Acknowledgements go out first, then requests, then messages.
+
+Acknowledgements for QoS 1 keep the order in which the messages arrived. So do those for QoS 2. An application can acknowledge a later message first. The client then sends the packet when its turn comes.
+
+### After a Lost Connection
+
+When the broker resumes the session, everything that it did not acknowledge is sent again before anything new. Each packet keeps its packet identifier. A SUBSCRIBE or UNSUBSCRIBE packet is not part of the session, so it is sent as a new request if its caller still waits.
+
+The limits of the new connection can differ. A message that it cannot carry, for example because it is too large now, fails. At QoS 2 the broker may have the message already. The client then ends the exchange with a PUBREL packet, so that the broker does not take a later message with the same packet identifier for a repetition.
+
+### After a Lost Session
+
+When the broker has no session, the client cannot know whether the broker had received an unacknowledged message. Sending it again could deliver it twice, and dropping it could lose it. Only the application can weigh that. Such a message fails with an error that says that it may have arrived.
+
+A subscription has no such risk. The client asks for each one again before it sends anything else.
+
+### Messages From the Broker
+
+The broker can send a message again after a lost connection. At QoS 2 the client recognizes it by its packet identifier until the exchange is over, so the application gets it once. While the application still works on a message at QoS 1, the client recognizes its repetition too. The acknowledgement then goes to the new connection.
+
+A broker that sends more unacknowledged messages than Receive Maximum allows breaks the protocol, and the connection ends. That limit is what bounds the memory for them. Acknowledgements that the broker does not read are limited to 1 MiB.
+
+## Session Files
+
+### One Journal
+
+The [filestore](../filestore) package appends each set of changes to one file and flushes it to the disk. A file for each message would need two flushes, one for the file and one for its directory. It would also leave a set of changes half done after a crash.
+
+The file is written anew when it is larger than 1 MiB and more than half of it is out of date. The new file replaces the old one in one step.
+
+### Torn Writes and Damage
+
+A crash can cut the last write short. That write had not returned, so nothing was sent on the strength of it, and the store drops it. Damage anywhere else is an error. A smaller session would look intact, and the messages in the lost part would be gone without a trace.
+
+The two are told apart by what follows. After a write that was cut short there is no intact one, because each write is on the disk before the next one starts.
+
+Checksums start from a random value that each file has of its own. The remains of an older file in the same place on the disk, or a journal inside a message, therefore never pass for a part of this one.
+
+### One Program at a Time
+
+Two programs with one session would use the same packet identifiers for different messages. The store locks its directory for as long as it is open. The operating system releases the lock when the program ends, however it ends.

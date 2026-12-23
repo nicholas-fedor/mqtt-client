@@ -1,0 +1,107 @@
+// Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
+// SPDX-License-Identifier: Apache-2.0
+
+package session
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/nicholas-fedor/mqtt-client/packet"
+)
+
+// TestClear proves that a session can be forgotten with everything that is stored.
+func TestClear(t *testing.T) {
+	t.Parallel()
+
+	rig := connected(t, func(*Terms) {})
+	sent := rig.publish("a", packet.AtLeastOnce)
+
+	rig.Subscribe(subscribeTo(0, "a"))
+	rig.next()
+	rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{0}})
+	rig.acknowledge(rig.receive(message("b", packet.ExactlyOnce, 1)))
+	rig.next()
+	assert.Equal(t, []string{"client", "delivery/1", "message/2", "subscription/a"}, keys(rig.records))
+	assert.Equal(t, "c", rig.ClientID())
+
+	rig.End(errStub)
+	rig.Clear()
+	assertFailed(t, sent, ErrLost)
+	assert.Empty(t, rig.ClientID())
+	assert.True(t, rig.Ready())
+	assert.Empty(t, rig.next())
+	assert.Empty(t, rig.records)
+
+	rig.terms.Present = false
+	rig.begin()
+	rig.expect()
+}
+
+// TestClearRenewal proves that a subscription that is being renewed is forgotten too.
+func TestClearRenewal(t *testing.T) {
+	t.Parallel()
+
+	rig := connected(t, func(*Terms) {})
+	rig.Subscribe(subscribeTo(0, "a"))
+	rig.next()
+	rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{0}})
+
+	rig.terms.Present = false
+	rig.reconnect()
+	rig.End(errStub)
+	rig.Clear()
+	rig.begin()
+	rig.expect()
+	assert.Equal(t, []string{"client"}, keys(rig.records))
+}
+
+// TestNotLasting proves that the stored session goes when the broker keeps it no longer than the
+// connection.
+func TestNotLasting(t *testing.T) {
+	t.Parallel()
+
+	rig := connected(t, func(*Terms) {})
+	rig.publish("a", packet.AtLeastOnce)
+	rig.next()
+	assert.Len(t, rig.records, 2)
+
+	rig.terms.Lasting = false
+	rig.reconnect()
+	rig.expect(repeated("a", packet.AtLeastOnce, 1))
+	assert.Empty(t, rig.records)
+	assert.Empty(t, rig.ClientID())
+}
+
+// TestRestore proves that changes that could not be stored are stored with the next ones.
+func TestRestore(t *testing.T) {
+	t.Parallel()
+
+	rig := connected(t, func(*Terms) {})
+	rig.publish("a", packet.AtLeastOnce)
+	rig.publish("b", packet.AtLeastOnce)
+
+	_, changes, err := rig.Next(nil, rig.now)
+	require.NoError(t, err)
+	rig.handle(&packet.PubAck{PacketID: 1})
+	rig.Restore(changes)
+	rig.next()
+	assert.Equal(t, []string{"client", "message/2"}, keys(rig.records))
+}
+
+// TestNextWithoutConnection proves that nothing is sent without a connection.
+func TestNextWithoutConnection(t *testing.T) {
+	t.Parallel()
+
+	rig := newRig(t)
+	rig.publish("a", packet.AtMostOnce)
+	rig.Subscribe(subscribeTo(0, "a"))
+	assert.False(t, rig.Ready())
+
+	sent, changes, err := rig.Next([]byte{1}, rig.now)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{1}, sent)
+	assert.Empty(t, changes)
+}

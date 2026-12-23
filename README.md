@@ -98,7 +98,9 @@ if err != nil {
 result, err := publication.Wait(ctx)
 ```
 
-A call made without a connection waits for one. When its context ends first, the message is withdrawn, unless it was already sent. The error then matches `mqtt.ErrUnconfirmed`, since the broker may have it.
+A call made without a connection waits for one. When its context ends first, the message is withdrawn, unless it was already sent.
+
+A message that was sent but not acknowledged can fail in several ways. Its error always matches `mqtt.ErrUnconfirmed`, since the broker may have the message. It also matches the reason, such as `context.DeadlineExceeded` or `mqtt.ErrSessionLost`.
 
 ### Subscribing
 
@@ -174,9 +176,10 @@ These errors report the rest. Check for them with `errors.Is`.
 
 | Error | Returned when |
 | --- | --- |
-| `ErrUnconfirmed` | The context ended after the message was sent, so the broker may have it |
+| `ErrUnconfirmed` | The message was sent but not acknowledged, so the broker may have it |
 | `ErrSessionLost` | The broker lost the session before it acknowledged the message |
 | `ErrConnectionLost` | The connection ended before the broker answered |
+| `ErrExpired` | The message expired before it was sent |
 | `ErrClosed` | The client was disconnected, or has stopped |
 | `ErrUnsupported` | The broker or its protocol version does not support what the call asks for |
 | `ErrTooLarge` | The packet is larger than the broker accepts |

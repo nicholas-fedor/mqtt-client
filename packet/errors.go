@@ -16,7 +16,7 @@ var (
 	ErrProtocol = errors.New("protocol error")
 	// ErrTooLarge reports a packet above a size limit.
 	ErrTooLarge = errors.New("packet too large")
-	// ErrTopicAlias reports a topic alias of 0, above the maximum, or without a topic.
+	// ErrTopicAlias reports a topic alias of 0 or above the maximum.
 	ErrTopicAlias = errors.New("topic alias invalid")
 	// ErrReceiveMaximum reports more unacknowledged messages than the receiver allows.
 	ErrReceiveMaximum = errors.New("receive maximum exceeded")
