@@ -372,9 +372,9 @@ func (w *world) arriveAtClient() {
 	require.NoError(w.t, err)
 
 	if delivery != nil {
-		assert.False(w.t, w.settled[number(w.t, delivery.Publish)], "the application gets it again")
+		assert.False(w.t, w.settled[number(w.t, publish)], "the application gets it again")
 		w.working = append(w.working, delivery)
-		w.delivered = append(w.delivered, number(w.t, delivery.Publish))
+		w.delivered = append(w.delivered, number(w.t, publish))
 	}
 }
 

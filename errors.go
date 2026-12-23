@@ -50,6 +50,9 @@ var (
 	ErrUnconfirmed = session.ErrUnconfirmed
 	// ErrExpired reports a message that expired before it was sent.
 	ErrExpired = session.ErrExpired
+	// ErrDropped reports a received message that nobody handled. Only [Config.OnError] gets it, and not for
+	// each message. [Client.Dropped] counts them.
+	ErrDropped = errors.New("message dropped")
 	// ErrUnsupported reports something that the broker or the version of the connection does not have.
 	ErrUnsupported = packet.ErrUnsupported
 	// ErrTooLarge reports a packet above the size limit of its receiver.

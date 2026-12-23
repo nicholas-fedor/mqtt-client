@@ -40,7 +40,6 @@ func TestReceive(t *testing.T) {
 	rig.next()
 
 	plain := rig.receive(message("a", packet.AtMostOnce, 0))
-	assert.Equal(t, message("a", packet.AtMostOnce, 0), plain.Publish)
 	rig.acknowledge(plain)
 	rig.expect()
 
@@ -55,7 +54,6 @@ func TestReceive(t *testing.T) {
 	rig.acknowledge(exactly, exactly)
 	rig.expect(&packet.PubRec{PacketID: 1})
 	assert.Contains(t, rig.records, "delivery/1")
-	assert.Equal(t, message("c", packet.ExactlyOnce, 1), exactly.Publish)
 
 	rig.handle(&packet.PubRel{PacketID: 1})
 	rig.expect(&packet.PubComp{PacketID: 1})
@@ -342,11 +340,18 @@ func TestReceiveAlias(t *testing.T) {
 		return &packet.Publish{Topic: topic, Properties: &packet.Properties{TopicAlias: alias}}
 	}
 
-	assert.Equal(t, "a", rig.receive(aliased("a", 3)).Publish.Topic)
-	assert.Equal(t, "b", rig.receive(aliased("b", 1)).Publish.Topic)
-	assert.Equal(t, "a", rig.receive(aliased("", 3)).Publish.Topic)
-	assert.Equal(t, "c", rig.receive(aliased("c", 3)).Publish.Topic)
-	assert.Equal(t, "c", rig.receive(aliased("", 3)).Publish.Topic)
+	topic := func(sent string, alias uint16) string {
+		publish := aliased(sent, alias)
+		rig.receive(publish)
+
+		return publish.Topic
+	}
+
+	assert.Equal(t, "a", topic("a", 3))
+	assert.Equal(t, "b", topic("b", 1))
+	assert.Equal(t, "a", topic("", 3))
+	assert.Equal(t, "c", topic("c", 3))
+	assert.Equal(t, "c", topic("", 3))
 
 	_, err := rig.Receive(aliased("", 2))
 	require.ErrorIs(t, err, packet.ErrProtocol)

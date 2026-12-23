@@ -336,8 +336,8 @@ func TestNewKeepsNoReference(t *testing.T) {
 		go func() { _ = client.Connect(t.Context()) }()
 
 		network.Accept().Expect(wire.Packet(
-			0x10, wire.Data("MQTT"), []byte{5, 0x46}, wire.U16(60), wire.Properties(wire.Pair("k", "v")), wire.Data("c"),
-			wire.Properties(), wire.Data("t"), wire.Data("w"), wire.Data("p"),
+			0x10, wire.Data("MQTT"), []byte{5, 0x46}, wire.U16(60), wire.Properties(receiveMaximum, wire.Pair("k", "v")),
+			wire.Data("c"), wire.Properties(), wire.Data("t"), wire.Data("w"), wire.Data("p"),
 		))
 	})
 }

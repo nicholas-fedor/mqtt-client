@@ -291,3 +291,29 @@ func (t *transport) passChallenge(challenge *packet.Auth) error {
 		return unexpectedf("AUTH packet")
 	}
 }
+
+// send passes a packet that does not belong to the session to the writer.
+//
+// Parameters:
+//   - next: the packet.
+//
+// Returns:
+//   - error: the reason why the packet cannot be sent, or nil.
+func (t *transport) send(next packet.Packet) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.life.Err() != nil {
+		return context.Cause(t.life)
+	}
+
+	outgoing, err := t.terms.Append(t.outgoing, next)
+	if err != nil {
+		return err //nolint:wrapcheck // The error names the packet.
+	}
+
+	t.outgoing = outgoing
+	notify(t.session.wake)
+
+	return nil
+}

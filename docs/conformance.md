@@ -54,7 +54,7 @@ Each row names the tests that fail when the client breaks the requirement.
 | 3.3.2 | 9 | `TestSendAliases`, `TestAliasesWithout` |
 | 3.3.2 | 10 | `TestReceiveAlias` |
 | 3.3.2 | 13, 14, 19 | `TestFormRefusedOnWrite` |
-| 3.3.4 | 1 | `TestReceive` |
+| 3.3.4 | 1 | `TestReceive`, `TestConsume` |
 | 3.3.4 | 6 | `TestPublish` |
 | 3.3.4 | 7, 8 | `TestSendOrder` |
 | 3.4.2 | 1 | `TestReasonCodePackets` |
@@ -90,8 +90,10 @@ Each row names the tests that fail when the client breaks the requirement.
 | 4.3.3 | 8, 11 | `TestReceive`, `TestExchange` |
 | 4.3.3 | 9 | `TestReceiveRefused` |
 | 4.3.3 | 10, 12 | `TestReceiveTwice` |
+| 4.3.3 | 13 | `TestConsumeSlowly` |
 | 4.4.0 | 1 | `TestResend`, `TestExchange` |
 | 4.4.0 | 2 | `TestPublishRefused` |
+| 4.5.0 | 2 | `TestConsumeWithoutAHandler` |
 | 4.6.0 | 1, 4 | `TestResend`, `TestExchange` |
 | 4.6.0 | 2, 3 | `TestReceiveOrder`, `TestExchange` |
 | 4.7.0 | 1 | `TestValidateTopicName` |
@@ -131,7 +133,7 @@ Each row names the tests that fail when the client breaks the requirement.
 | 3.3.1 | 3 | `TestSendOrder`, `TestResend` |
 | 3.3.2 | 1 | `TestPublish`, `TestPublishRefusedOnRead`, `TestPublishRefusedOnWrite` |
 | 3.3.2 | 2 | `TestPublishRefusedOnRead`, `TestPublishRefusedOnWrite` |
-| 3.3.4 | 1 | `TestReceive` |
+| 3.3.4 | 1 | `TestReceive`, `TestConsume` |
 | 3.6.1 | 1 | `TestAck`, `TestReadRefusesTheHeader` |
 | 3.8.1 | 1 | `TestSubscribe`, `TestReadRefusesTheHeader` |
 | 3.8.3 | 1 | `TestSubscribeRefusedOnWrite`, `TestValidateTopicFilter` |
@@ -146,6 +148,7 @@ Each row names the tests that fail when the client breaks the requirement.
 | 4.3.3 | 1 | `TestPublishExactlyOnce`, `TestResend` |
 | 4.3.3 | 2 | `TestReceive`, `TestReceiveTwice`, `TestReceiveOnceBefore311` |
 | 4.4.0 | 1 | `TestResend`, `TestExchange` |
+| 4.5.0 | 2 | `TestConsumeWithoutAHandler` |
 | 4.6.0 | 1, 4 | `TestResend`, `TestExchange` |
 | 4.6.0 | 2, 3 | `TestReceiveOrder`, `TestExchange` |
 | 4.7.1 | 1 | `TestValidateTopicName` |

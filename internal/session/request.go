@@ -35,7 +35,7 @@ type Answer struct {
 	Err error
 	// Properties holds the properties of the answer, or nil.
 	Properties *packet.Properties
-	// Codes holds the reason code for each topic filter. An UNSUBACK packet of 3.1.1 has none.
+	// Codes holds the reason code for each topic filter. It is nil when there is no answer.
 	Codes []packet.ReasonCode
 }
 

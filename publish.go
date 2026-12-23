@@ -47,12 +47,16 @@ func (c *Client) Publish(ctx context.Context, message Message) (Result, error) {
 		return Result{}, err
 	}
 
+	var outcome session.Outcome
+
 	select {
 	case <-publication.Done():
-		return newResult(publication.message.Outcome())
+		outcome = publication.message.Outcome()
 	case <-ctx.Done():
-		return newResult(c.session.abandon(publication.message, context.Cause(ctx)))
+		outcome = c.session.abandon(publication.message, context.Cause(ctx))
 	}
+
+	return newResult(outcome.Properties, outcome.Code), outcome.Err
 }
 
 // PublishAsync puts a message in the queue. Messages are sent in the order of the calls.
@@ -67,8 +71,7 @@ func (c *Client) Publish(ctx context.Context, message Message) (Result, error) {
 func (c *Client) PublishAsync(ctx context.Context, message Message) (*Publication, error) {
 	message.detach()
 
-	// Another version can turn out to be in use. The message then fails when it is sent.
-	publish, err := message.publish(c.config.versions(0)[0])
+	publish, err := message.publish(c.config.check)
 	if err != nil {
 		return nil, err
 	}
@@ -100,31 +103,31 @@ func (p *Publication) Done() <-chan struct{} {
 func (p *Publication) Wait(ctx context.Context) (Result, error) {
 	select {
 	case <-p.Done():
-		return newResult(p.message.Outcome())
 	case <-ctx.Done():
 	}
 
 	// An outcome that is known counts more than the end of the context.
 	select {
 	case <-p.Done():
-		return newResult(p.message.Outcome())
 	default:
 		return Result{}, fmt.Errorf("waiting for the outcome of the message: %w", context.Cause(ctx))
 	}
+
+	outcome := p.message.Outcome()
+
+	return newResult(outcome.Properties, outcome.Code), outcome.Err
 }
 
-// newResult returns what a call reports about a message.
+// newResult returns an answer of the broker.
 //
 // Parameters:
-//   - outcome: the outcome of the message.
+//   - properties: the properties of the answer, or nil.
+//   - code: the reason code.
 //
 // Returns:
-//   - Result: the answer of the broker.
-//   - error: the reason why the message was not delivered, or nil.
-func newResult(outcome session.Outcome) (Result, error) {
-	properties := cmp.Or(outcome.Properties, new(packet.Properties))
+//   - Result: the answer.
+func newResult(properties *packet.Properties, code ReasonCode) Result {
+	properties = cmp.Or(properties, new(packet.Properties))
 
-	return Result{
-		Reason: properties.ReasonString, UserProperties: properties.UserProperties, Code: outcome.Code,
-	}, outcome.Err
+	return Result{Reason: properties.ReasonString, UserProperties: properties.UserProperties, Code: code}
 }

@@ -19,23 +19,28 @@ type Client struct {
 	life context.Context //nolint:containedctx // It stands for the client, not for a call.
 	// finish ends life.
 	finish context.CancelCauseFunc
+	// stopped ends when the client has stopped, which is after the end of the connection. It has the cause of
+	// life.
+	stopped context.Context //nolint:containedctx // It stands for the client, not for a call.
+	// settle ends stopped.
+	settle context.CancelCauseFunc
 	// config is the configuration with its defaults.
 	config *Config
 	// exchanger runs the enhanced authentications, or is nil.
 	exchanger *exchanger
 	// session holds what the client and the broker exchange.
 	session *sharedSession
+	// consumer passes the messages of the broker to the handler.
+	consumer *consumer
 	// transport is the open connection, or nil.
 	transport *transport
-	// done is closed when the client has stopped.
-	done chan struct{}
 	// connecting is the turn of the call of Connect that opens the connection. It guards clientID and
 	// version.
 	connecting turn
+	// hooks calls the functions of the application.
+	hooks *sequence[func()]
 	// clientID is the client identifier, or empty while nobody has chosen one.
 	clientID string
-	// hooks calls the functions of the application.
-	hooks hooks
 	// mu guards transport and busy, and the end of life.
 	mu sync.Mutex
 	// version is the version of the last connection, or 0.
@@ -68,13 +73,15 @@ func New(config Config) (*Client, error) {
 	}
 
 	life, finish := context.WithCancelCause(context.Background())
+	stopped, settle := context.WithCancelCause(context.Background())
 	client := &Client{
-		life: life, finish: finish, config: &config, exchanger: nil, session: nil, transport: nil,
-		done: make(chan struct{}), connecting: newTurn(), clientID: config.ClientID, hooks: hooks{}, mu: sync.Mutex{},
-		version: 0, busy: false,
+		life: life, finish: finish, stopped: stopped, settle: settle, config: &config, exchanger: nil, session: nil,
+		consumer: nil, transport: nil, connecting: newTurn(), clientID: config.ClientID,
+		hooks: newSequence(func(call func()) { call() }), mu: sync.Mutex{}, version: 0, busy: false,
 	}
 
 	client.session = newSharedSession(config.MaximumQueueSize, client.report)
+	client.consumer = newConsumer(life, stopped, &config, client.session, client.report)
 
 	if config.Authenticator != nil {
 		client.exchanger = &exchanger{authenticator: config.Authenticator, turn: newTurn()}
@@ -165,7 +172,7 @@ func (c *Client) DisconnectWithWill(ctx context.Context) error {
 // Returns:
 //   - <-chan struct{}: the channel.
 func (c *Client) Done() <-chan struct{} {
-	return c.done
+	return c.stopped.Done()
 }
 
 // Err returns the reason why the client has stopped.
@@ -191,9 +198,15 @@ func (c *Client) Err() error {
 //   - error: the cause of the end of the context, or nil.
 func (c *Client) awaitRest(ctx context.Context) error {
 	select {
-	case <-c.done:
-		return nil
+	case <-c.stopped.Done():
 	case <-ctx.Done():
+	}
+
+	// The context can be that of a handler, which ends together with the client.
+	select {
+	case <-c.stopped.Done():
+		return nil
+	default:
 		return fmt.Errorf("waiting for the end of the connection: %w", context.Cause(ctx))
 	}
 }
@@ -262,7 +275,7 @@ func (c *Client) end(ctx context.Context, code ReasonCode) error {
 	if err != nil {
 		_ = transport.stream.conn.Close()
 
-		<-c.done
+		<-c.stopped.Done()
 	}
 
 	failure := transport.outcome()
@@ -292,7 +305,7 @@ func (c *Client) rest() {
 	c.transport = nil
 
 	if c.life.Err() != nil {
-		close(c.done)
+		c.settle(context.Cause(c.life))
 	}
 }
 
@@ -365,7 +378,7 @@ func (c *Client) stop(reason error) *transport {
 		c.session.close(reason)
 
 		if !c.busy {
-			close(c.done)
+			c.settle(reason)
 		}
 	}
 

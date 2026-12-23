@@ -19,11 +19,11 @@ func TestSize(t *testing.T) {
 
 	properties := &packet.Properties{
 		ContentType: "12", ResponseTopic: "345", CorrelationData: []byte("6789"),
-		UserProperties: []packet.UserProperty{{Key: "k", Value: "vv"}},
+		UserProperties: []packet.UserProperty{{Key: "k", Value: "vv"}}, SubscriptionIdentifiers: []uint32{1, 2},
 	}
 
 	assert.Equal(t, overhead+8, Size(&packet.Publish{Topic: "abc", Payload: []byte("12345")}))
-	assert.Equal(t, 2*overhead+13, Size(&packet.Publish{Topic: "a", Properties: properties}))
+	assert.Equal(t, 2*overhead+21, Size(&packet.Publish{Topic: "a", Properties: properties}))
 }
 
 // TestQueue proves that a message can leave the queue from any place.

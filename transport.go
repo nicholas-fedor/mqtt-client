@@ -26,6 +26,8 @@ type transport struct {
 	stream *stream
 	// session holds what the client and the broker exchange.
 	session *sharedSession
+	// consumer takes the messages of the broker.
+	consumer *consumer
 	// terms holds what the session has to know about the connection.
 	terms session.Terms
 	// finish ends life.
@@ -73,7 +75,7 @@ const (
 func (c *Client) newTransport(stream *stream, info Connection, terms session.Terms) *transport {
 	life, finish := context.WithCancelCause(context.Background())
 	transport := &transport{
-		life: life, stream: stream, session: c.session, terms: terms, finish: finish, alarm: nil,
+		life: life, stream: stream, session: c.session, consumer: c.consumer, terms: terms, finish: finish, alarm: nil,
 		challenges: nil, drained: make(chan struct{}), failure: nil, outgoing: nil, farewell: nil, info: info,
 		keepAlive: newKeepAlive(stream.written, info.KeepAlive, c.config.PingTimeout), closeAt: 0, mu: sync.Mutex{},
 	}
@@ -222,6 +224,8 @@ func (t *transport) fail(failure error) {
 //   - error: the reason why the connection has to end, or nil.
 func (t *transport) handle(received packet.Packet) error {
 	switch received := received.(type) {
+	case *packet.Publish:
+		return t.consumer.receive(received)
 	case *packet.PingResp:
 		// Its arrival has told the stream all there is to know.
 		return nil
@@ -311,32 +315,6 @@ func (t *transport) run() error {
 	t.session.end(reason)
 
 	return reason
-}
-
-// send passes a packet that does not belong to the session to the writer.
-//
-// Parameters:
-//   - next: the packet.
-//
-// Returns:
-//   - error: the reason why the packet cannot be sent, or nil.
-func (t *transport) send(next packet.Packet) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if t.life.Err() != nil {
-		return context.Cause(t.life)
-	}
-
-	outgoing, err := t.terms.Append(t.outgoing, next)
-	if err != nil {
-		return err //nolint:wrapcheck // The error names the packet.
-	}
-
-	t.outgoing = outgoing
-	notify(t.session.wake)
-
-	return nil
 }
 
 // write writes the packets of the client until the end of the connection.

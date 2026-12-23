@@ -5,11 +5,9 @@ package session
 
 import "github.com/nicholas-fedor/mqtt-client/packet"
 
-// Delivery is a message from the broker.
+// Delivery is the exchange of a message from the broker. It does not hold the message, so that the caller
+// decides how long that takes memory.
 type Delivery struct {
-	// Publish is the message. Its topic is set even when the broker sent only an alias. It is nil in the
-	// entry that takes the place of a message after its PUBREC packet, until the PUBREL packet comes.
-	Publish *packet.Publish
 	// reason is the reason string for the broker, or empty.
 	reason string
 	// id is the packet identifier, or 0 at QoS 0.
@@ -20,6 +18,8 @@ type Delivery struct {
 	code packet.ReasonCode
 	// acknowledged reports that the application is done with the message.
 	acknowledged bool
+	// received reports that a PUBREC packet was sent for the message. A PUBREL packet follows.
+	received bool
 	// counted reports that the message counts against the limit of the client.
 	counted bool
 }
@@ -48,14 +48,6 @@ func (d *Delivery) answer(code packet.ReasonCode, reason string) packet.Packet {
 	return &packet.PubRec{Properties: properties, PacketID: d.id, ReasonCode: code}
 }
 
-// received reports whether a PUBREC packet was sent for the message.
-//
-// Returns:
-//   - bool: true when it was. A PUBREL packet follows.
-func (d *Delivery) received() bool {
-	return d.Publish == nil
-}
-
 // repeats reports whether a packet repeats the message.
 //
 // Parameters:
@@ -65,5 +57,5 @@ func (d *Delivery) received() bool {
 //   - bool: true when it does. Until the PUBREL packet each packet with the identifier of a received
 //     message repeats it. Before that answer, only the duplicate flag tells.
 func (d *Delivery) repeats(publish *packet.Publish) bool {
-	return d.qos == publish.QoS && (d.received() || publish.Duplicate)
+	return d.qos == publish.QoS && (d.received || publish.Duplicate)
 }

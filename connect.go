@@ -24,7 +24,7 @@ func newClientID() string {
 // connect returns a CONNECT packet.
 //
 // An option that the version does not have goes into the packet all the same, so that writing the packet
-// fails. The exceptions are the limits of the client, which it keeps without the help of the broker.
+// fails. The exceptions are the limits of the client, since they ask nothing of the broker that 3.1.1 lacks.
 //
 // Parameters:
 //   - version: the version of the connection.
@@ -45,6 +45,8 @@ func (c *Config) connect(version Version, clientID string, credentials Credentia
 
 	if version == V5 {
 		properties.MaximumPacketSize = c.MaximumPacketSize
+		properties.ReceiveMaximum = c.ReceiveMaximum
+		properties.TopicAliasMaximum = c.InboundTopicAliases
 
 		if c.OmitProblemInformation {
 			properties.RequestProblemInformation = new(false)

@@ -34,6 +34,9 @@ type Config struct {
 	// OnError is called with each error that no call returns, such as that of a message that nobody waits
 	// for anymore.
 	OnError func(err error)
+	// Handler gets the messages of the broker. A [Router] picks a function by topic filter. A client that only
+	// publishes needs none.
+	Handler Handler
 	// Authenticator carries out an enhanced authentication. Only 5.0 has it.
 	Authenticator Authenticator
 	// TLS turns on TLS. An empty configuration checks the certificate of the broker against the
@@ -61,17 +64,27 @@ type Config struct {
 	// connection. The default is 10 seconds.
 	PingTimeout time.Duration
 	// MaximumQueueSize limits the memory of the messages that wait to be sent, in bytes. While the queue is
-	// full, a call that publishes waits for room. The default is 64 MiB.
+	// full, a call that publishes waits for room. The same limit holds for the messages that wait for the
+	// handler. Above it, those at QoS 0 are dropped. The default is 64 MiB.
 	MaximumQueueSize int
 	// MaximumPacketSize is the largest packet that the client accepts, in bytes. The default is no
 	// limit. A larger packet ends the connection. On 3.1.1 the broker does not learn the limit.
 	MaximumPacketSize uint32
+	// ReceiveMaximum is how many messages at QoS 1 and 2 the broker can send without an acknowledgement. It
+	// limits how many of them wait for the handler. The default is 256, and 3.1.1 has no such limit.
+	ReceiveMaximum uint16
+	// InboundTopicAliases is how many topics the broker can replace by a number after their first message.
+	// 3.1.1 has none. The default is 0.
+	InboundTopicAliases uint16
 	// OutboundTopicAliases is how many topics the client replaces by a number after their first message. The
 	// broker can allow fewer, and 3.1.1 has none. The default is 0.
 	OutboundTopicAliases uint16
 	// Version is the only version to use. Without one the client tries 5.0 and then, when the broker
 	// refuses that version, 3.1.1.
 	Version Version
+	// ManualAck leaves the acknowledgement of each message to the application, which calls [Delivery.Ack].
+	// Otherwise the client acknowledges a message when the handler returns.
+	ManualAck bool
 	// RequestResponseInformation asks the broker for a [Connection.ResponseInformation]. Only 5.0 has
 	// it.
 	RequestResponseInformation bool
@@ -98,10 +111,27 @@ const (
 	defaultConnectTimeout = 30 * time.Second
 	defaultPingTimeout    = 10 * time.Second
 	defaultQueueSize      = 64 << 20
+	defaultReceiveMaximum = 256
 )
+
+// usualSize is the number of bytes that most packets need without a payload.
+const usualSize = 128
 
 // maxKeepAlive is the longest keep alive that a CONNECT packet can hold.
 const maxKeepAlive = math.MaxUint16 * time.Second
+
+// check checks a packet before there is a connection, so that a mistake does not wait for one.
+//
+// Parameters:
+//   - outgoing: the packet.
+//
+// Returns:
+//   - error: an error that says what is wrong, or nil. Another version can turn out to be in use later.
+func (c *Config) check(outgoing packet.Packet) error {
+	_, err := packet.Append(make([]byte, 0, usualSize), c.versions(0)[0], outgoing)
+
+	return err //nolint:wrapcheck // The error names the packet.
+}
 
 // checkOptions checks the options that do not go into the CONNECT packet as they are.
 //
@@ -161,12 +191,11 @@ func (c *Config) prepare() error {
 	}
 
 	c.MaximumQueueSize = cmp.Or(c.MaximumQueueSize, defaultQueueSize)
+	c.ReceiveMaximum = cmp.Or(c.ReceiveMaximum, defaultReceiveMaximum)
 
-	version := c.versions(0)[0]
 	credentials := Credentials{Username: c.Username, Password: c.Password}
 
-	// Writing the packet checks everything that goes into it.
-	_, err = packet.Append(nil, version, c.connect(version, c.ClientID, credentials))
+	err = c.check(c.connect(c.versions(0)[0], c.ClientID, credentials))
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConfig, err)
 	}

@@ -70,8 +70,12 @@ const (
 	stageDone
 )
 
-// overhead is a rough figure for the memory of a message besides its content.
-const overhead = 256
+const (
+	// overhead is a rough figure for the memory of a message besides its content.
+	overhead = 256
+	// identifierSize is the memory of a Subscription Identifier.
+	identifierSize = 4
+)
 
 // The outcomes of a message that the broker did not confirm.
 var (
@@ -98,6 +102,8 @@ func Size(publish *packet.Publish) int {
 
 	if properties := publish.Properties; properties != nil {
 		size += len(properties.ContentType) + len(properties.ResponseTopic) + len(properties.CorrelationData)
+		size += identifierSize * len(properties.SubscriptionIdentifiers)
+
 		for _, property := range properties.UserProperties {
 			size += overhead + len(property.Key) + len(property.Value)
 		}

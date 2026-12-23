@@ -53,6 +53,21 @@ func TestRequestAbandoned(t *testing.T) {
 	assert.Contains(t, rig.records, "subscription/a")
 }
 
+// TestRequestAbandonedRefused proves that a refusal that no call waits for is reported.
+func TestRequestAbandonedRefused(t *testing.T) {
+	t.Parallel()
+
+	rig := connected(t, func(*Terms) {})
+	request := rig.Subscribe(subscribeTo(0, "a"))
+
+	rig.next()
+	rig.AbandonRequest(request)
+	rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{packet.NotAuthorized}})
+	require.Len(t, rig.reports, 1)
+	require.ErrorIs(t, rig.reports[0], errRefused)
+	assert.NotContains(t, rig.records, "subscription/a")
+}
+
 // TestRequestRefused proves that a request that the connection cannot carry fails, and that the next one
 // goes out all the same.
 func TestRequestRefused(t *testing.T) {

@@ -34,6 +34,9 @@ var (
 	refusedV311 = []byte{0x20, 2, 0, 1}
 )
 
+// receiveMaximum is the property with the default Receive Maximum of the client.
+var receiveMaximum = wire.Property(0x21, wire.U16(256))
+
 // Continue answers a challenge.
 func (s *stubAuthenticator) Continue(_ context.Context, challenge []byte) ([]byte, error) {
 	return []byte("[" + string(challenge) + "]"), s.note("continue", challenge)
@@ -68,8 +71,11 @@ func auth(code byte, data string) []byte {
 	))
 }
 
-// connect returns the bytes of a 5.0 CONNECT packet with a clean start.
+// connect returns the bytes of a 5.0 CONNECT packet with a clean start and the default limits. The other
+// properties come first.
 func connect(keepAlive int, clientID string, properties ...[]byte) []byte {
+	properties = append(properties, receiveMaximum)
+
 	return wire.Packet(
 		0x10, wire.Data("MQTT"), []byte{5, 2}, wire.U16(keepAlive), wire.Properties(properties...), wire.Data(clientID),
 	)
@@ -164,6 +170,9 @@ func published(first byte, topic string, id int, payload string, properties ...[
 
 	return wire.Packet(first, wire.Data(topic), identifier, wire.Properties(properties...), []byte(payload))
 }
+
+// ignore is a handler for the tests that do not look at the messages.
+func ignore(context.Context, *Delivery) {}
 
 // start makes a call in a goroutine and returns its result later.
 func start(call func() error) <-chan error {

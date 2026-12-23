@@ -74,7 +74,8 @@ func (s *Session) Abandon(message *Message, reason error) Outcome {
 	return s.outbox.abandon(message, reason)
 }
 
-// AbandonRequest notes that nobody waits for a request anymore. One that is not under way is never sent.
+// AbandonRequest notes that nobody waits for a request anymore. One that is not under way is never sent. A
+// later refusal of one that was sent goes to [Hooks.Report].
 //
 // Parameters:
 //   - request: the request.
@@ -270,10 +271,10 @@ func (s *Session) Ready() bool {
 // Receive notes a message from the broker.
 //
 // Parameters:
-//   - publish: the message.
+//   - publish: the message. It gets its topic when the broker sent only an alias.
 //
 // Returns:
-//   - *Delivery: the message for the application, or nil when it got the message before.
+//   - *Delivery: the exchange of the message, or nil when the application got the message before.
 //   - error: the reason why the connection has to end, or nil.
 func (s *Session) Receive(publish *packet.Publish) (*Delivery, error) {
 	// A message that the application does not get must not count as one that it has.
@@ -306,7 +307,7 @@ func (s *Session) Restore(changes Changes) {
 // Subscribe asks the broker for subscriptions.
 //
 // Parameters:
-//   - subscribe: the packet without a packet identifier. Nobody can change it from now on.
+//   - subscribe: the packet. The session replaces its packet identifier, and nobody can change it from now on.
 //
 // Returns:
 //   - *Request: the request. It has failed already when the session is closed.
@@ -317,7 +318,7 @@ func (s *Session) Subscribe(subscribe *packet.Subscribe) *Request {
 // Unsubscribe asks the broker to end subscriptions.
 //
 // Parameters:
-//   - unsubscribe: the packet without a packet identifier. Nobody can change it from now on.
+//   - unsubscribe: the packet. The session replaces its packet identifier, and nobody can change it from now on.
 //
 // Returns:
 //   - *Request: the request. It has failed already when the session is closed.

@@ -40,9 +40,11 @@ func (i *inbox) acknowledge(delivery *Delivery, code packet.ReasonCode, reason s
 		return nil
 	}
 
-	_, err := packet.Append(nil, i.link.terms.Version, delivery.answer(code, reason))
-	if err != nil {
-		return err //nolint:wrapcheck // The error names the packet.
+	if code != packet.Success || reason != "" {
+		_, err := packet.Append(nil, i.link.terms.Version, delivery.answer(code, reason))
+		if err != nil {
+			return err //nolint:wrapcheck // The error names the packet.
+		}
 	}
 
 	delivery.acknowledged = true
@@ -65,11 +67,8 @@ func (i *inbox) answer(delivery *Delivery) {
 	code := terms.code(delivery.code)
 
 	if delivery.qos == packet.ExactlyOnce && !code.IsError() {
-		// The message itself is not needed anymore, so the entry holds only what recognizes a repetition.
-		i.deliveries[delivery.id] = &Delivery{
-			Publish: nil, reason: delivery.reason, id: delivery.id, qos: delivery.qos, code: code,
-			acknowledged: true, counted: delivery.counted,
-		}
+		delivery.code = code
+		delivery.received = true
 
 		i.link.save(deliveryKey(delivery.id), func(record []byte) []byte { return record })
 	} else {
@@ -168,7 +167,7 @@ func (i *inbox) forget(delivery *Delivery) {
 
 	delete(i.deliveries, delivery.id)
 
-	if delivery.received() {
+	if delivery.received {
 		i.link.remove(deliveryKey(delivery.id))
 	}
 }
@@ -190,7 +189,7 @@ func (i *inbox) queue(qos packet.QoS) *[]*Delivery {
 //   - publish: the message.
 //
 // Returns:
-//   - *Delivery: the message for the application, or nil when it got the message before.
+//   - *Delivery: the exchange of the message, or nil when the application got the message before.
 //   - error: the reason why the connection has to end, or nil.
 func (i *inbox) receive(publish *packet.Publish) (*Delivery, error) {
 	err := i.resolve(publish)
@@ -199,8 +198,8 @@ func (i *inbox) receive(publish *packet.Publish) (*Delivery, error) {
 	}
 
 	delivery := &Delivery{
-		Publish: publish, reason: "", id: publish.PacketID, qos: publish.QoS, code: packet.Success,
-		acknowledged: false, counted: false,
+		reason: "", id: publish.PacketID, qos: publish.QoS, code: packet.Success, acknowledged: false,
+		received: false, counted: false,
 	}
 	if publish.QoS == packet.AtMostOnce {
 		return delivery, nil
@@ -238,7 +237,7 @@ func (i *inbox) release(rel *packet.PubRel) {
 	code := packet.Success
 
 	delivery := i.deliveries[rel.PacketID]
-	if delivery != nil && delivery.received() {
+	if delivery != nil && delivery.received {
 		i.forget(delivery)
 	} else {
 		code = i.link.terms.code(packet.PacketIdentifierNotFound)

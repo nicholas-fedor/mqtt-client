@@ -52,9 +52,6 @@ type Will struct {
 	Delay time.Duration
 }
 
-// usualHeader is the number of bytes that most PUBLISH packets need besides their payload.
-const usualHeader = 128
-
 // check checks the rules that writing a packet does not check.
 //
 // Returns:
@@ -105,15 +102,15 @@ func (m *Message) properties() *packet.Properties {
 	return properties
 }
 
-// publish checks the message and returns its PUBLISH packet. A mistake then does not wait for a connection.
+// publish checks the message and returns its PUBLISH packet.
 //
 // Parameters:
-//   - version: the version of the connection, as far as it is known.
+//   - check: checks a packet before there is a connection.
 //
 // Returns:
 //   - *packet.Publish: the packet without a packet identifier. It shares memory with the message.
 //   - error: an error that says what is wrong, or nil.
-func (m *Message) publish(version Version) (*packet.Publish, error) {
+func (m *Message) publish(check func(outgoing packet.Packet) error) (*packet.Publish, error) {
 	err := m.check()
 	if err != nil {
 		return nil, fmt.Errorf("message for %s: %w", m.Topic, err)
@@ -124,14 +121,14 @@ func (m *Message) publish(version Version) (*packet.Publish, error) {
 		Retain: m.Retain,
 	}
 
-	// The session chooses the packet identifier later, and the payload does not matter for the check.
 	if m.QoS != AtMostOnce {
-		publish.PacketID = 1
+		publish.PacketID = anyID
 	}
 
-	_, err = packet.Append(make([]byte, 0, usualHeader), version, publish)
+	// Any payload is valid. The check goes without it, because it copies the packet.
+	err = check(publish)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // The error names the packet.
+		return nil, err
 	}
 
 	publish.PacketID = 0

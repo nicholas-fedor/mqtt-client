@@ -109,10 +109,14 @@ A message that was sent but not acknowledged can fail in several ways. Its error
 The configuration names one handler for every message the client receives. A `Router` is a handler that picks a function by topic filter.
 
 ```go
-router := mqtt.NewRouter()
-router.Handle("home/+/door", func(ctx context.Context, delivery *mqtt.Delivery) {
+router := new(mqtt.Router)
+
+err := router.Handle("home/+/door", func(ctx context.Context, delivery *mqtt.Delivery) {
     log.Printf("%s is %s", delivery.Topic, delivery.Payload)
 })
+if err != nil {
+    return err
+}
 
 client, err := mqtt.New(mqtt.Config{
     Address: "broker.example.com",
@@ -133,6 +137,9 @@ _, err := client.Subscribe(ctx, mqtt.Subscription{
 - The client acknowledges a message when its handler returns. With `ManualAck`, call `delivery.Ack` yourself, from any goroutine.
 - The client subscribes again when the broker has lost the session.
 - A handler may call any method of the client.
+- Up to 256 messages at QoS 1 and 2 can wait for the handler. The broker keeps the rest until you acknowledge some. `ReceiveMaximum` sets another limit.
+- Nothing holds back messages at QoS 0. The client drops them while more than `MaximumQueueSize` waits for the handler.
+- `Dropped` counts the messages that the client dropped, and those that match no topic filter of the `Router`.
 
 ### Keeping a Session
 
@@ -191,6 +198,8 @@ Some errors have no call to return to. `OnError` receives them:
 - A failed attempt to reconnect
 - A message that nobody waits for and that was not delivered
 - A subscription that the broker refused after a reconnect
+- A refusal of a request to subscribe or unsubscribe that arrives after its call has given up
+- A received message that nobody handled, as `ErrDropped`. When there are many, only one each minute is reported.
 
 ### Connecting Over WebSocket
 

@@ -60,6 +60,47 @@ func (s *sharedSession) abandon(message *session.Message, reason error) session.
 	return s.session.Abandon(message, reason)
 }
 
+// abandonRequests ends the wait of a call for requests.
+//
+// Parameters:
+//   - requests: the requests.
+//
+// Returns:
+//   - []*session.Request: those whose outcome is known already. The caller has to report it.
+func (s *sharedSession) abandonRequests(requests []*session.Request) []*session.Request {
+	s.mu.Lock()
+	defer s.release()
+
+	var known []*session.Request
+
+	for _, request := range requests {
+		select {
+		case <-request.Done():
+			known = append(known, request)
+		default:
+			s.session.AbandonRequest(request)
+		}
+	}
+
+	return known
+}
+
+// acknowledge notes that the application is done with a message of the broker.
+//
+// Parameters:
+//   - received: the exchange of the message.
+//   - code: the reason code for the broker.
+//   - reason: the explanation for the broker, or empty.
+//
+// Returns:
+//   - error: the reason why the version cannot carry the answer, or nil.
+func (s *sharedSession) acknowledge(received *session.Delivery, code ReasonCode, reason string) error {
+	s.mu.Lock()
+	defer s.release()
+
+	return s.session.Acknowledge(received, code, reason) //nolint:wrapcheck // The error names the packet.
+}
+
 // begin starts a connection.
 //
 // Parameters:
@@ -165,6 +206,21 @@ func (s *sharedSession) publish(ctx context.Context, publish *packet.Publish) (*
 	}
 }
 
+// receive notes a message of the broker.
+//
+// Parameters:
+//   - publish: the message. It gets its topic when the broker sent only an alias.
+//
+// Returns:
+//   - *session.Delivery: the exchange of the message, or nil when the application got the message before.
+//   - error: the reason why the connection has to end, or nil.
+func (s *sharedSession) receive(publish *packet.Publish) (*session.Delivery, error) {
+	s.mu.Lock()
+	defer s.release()
+
+	return s.session.Receive(publish) //nolint:wrapcheck // The error names the packet.
+}
+
 // release unlocks the session after a change, and wakes the writer when there is something to write.
 func (s *sharedSession) release() {
 	if s.session.Ready() {
@@ -172,6 +228,25 @@ func (s *sharedSession) release() {
 	}
 
 	s.mu.Unlock()
+}
+
+// subscribe makes requests for subscriptions.
+//
+// Parameters:
+//   - packets: the packets. The session replaces their packet identifiers.
+//
+// Returns:
+//   - []*session.Request: the request of each packet.
+func (s *sharedSession) subscribe(packets []*packet.Subscribe) []*session.Request {
+	s.mu.Lock()
+	defer s.release()
+
+	requests := make([]*session.Request, 0, len(packets))
+	for _, subscribe := range packets {
+		requests = append(requests, s.session.Subscribe(subscribe))
+	}
+
+	return requests
 }
 
 // tryPublish adds a message to the queue if there is room.
@@ -188,6 +263,20 @@ func (s *sharedSession) tryPublish(publish *packet.Publish, now time.Time) (*ses
 	defer s.release()
 
 	return s.session.Publish(publish, now) //nolint:wrapcheck // The error is that of the client.
+}
+
+// unsubscribe makes a request to end subscriptions.
+//
+// Parameters:
+//   - unsubscribe: the packet. The session replaces its packet identifier.
+//
+// Returns:
+//   - []*session.Request: the only request.
+func (s *sharedSession) unsubscribe(unsubscribe *packet.Unsubscribe) []*session.Request {
+	s.mu.Lock()
+	defer s.release()
+
+	return []*session.Request{s.session.Unsubscribe(unsubscribe)}
 }
 
 // wrote notes that the packets of the last batch are written.

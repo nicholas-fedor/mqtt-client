@@ -101,7 +101,7 @@ func (i *inbox) load(name string) error {
 	}
 
 	i.deliveries[id] = &Delivery{
-		Publish: nil, reason: "", id: id, qos: packet.ExactlyOnce, code: packet.Success, acknowledged: true,
+		reason: "", id: id, qos: packet.ExactlyOnce, code: packet.Success, acknowledged: true, received: true,
 		counted: false,
 	}
 

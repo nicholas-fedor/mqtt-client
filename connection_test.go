@@ -70,11 +70,13 @@ func TestConnectionTerms(t *testing.T) {
 		SessionPresent: true,
 	}
 
+	connect := &packet.Connect{Properties: &packet.Properties{ReceiveMaximum: 5, TopicAliasMaximum: 6}}
+
 	assert.Equal(t, session.Terms{
-		ClientID: "c", MaximumPacketSize: 1, SendMaximum: 2, SendAliases: 3, MaximumQoS: AtLeastOnce, Version: V5,
-		Lasting: true, Present: true,
-	}, limited.terms(new(packet.Connect), 4))
-	assert.Equal(t, uint16(2), limited.terms(new(packet.Connect), 2).SendAliases)
+		ClientID: "c", MaximumPacketSize: 1, SendMaximum: 2, SendAliases: 3, ReceiveMaximum: 5, ReceiveAliases: 6,
+		MaximumQoS: AtLeastOnce, Version: V5, Lasting: true, Present: true,
+	}, limited.terms(connect, 4))
+	assert.Equal(t, uint16(2), limited.terms(connect, 2).SendAliases)
 
 	open := Connection{
 		RetainAvailable: true, WildcardSubscriptions: true, SubscriptionIdentifiers: true, SharedSubscriptions: true,
@@ -82,5 +84,5 @@ func TestConnectionTerms(t *testing.T) {
 
 	assert.Equal(t, session.Terms{
 		Retain: true, Wildcards: true, Identifiers: true, Shared: true,
-	}, open.terms(&packet.Connect{CleanStart: true}, 1))
+	}, open.terms(&packet.Connect{CleanStart: true, Properties: new(packet.Properties)}, 1))
 }

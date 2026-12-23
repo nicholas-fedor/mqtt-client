@@ -86,7 +86,7 @@ func newConnection(connect *packet.Connect, answer *packet.ConnAck) Connection {
 // terms returns what the session has to know about the connection.
 //
 // Parameters:
-//   - connect: the CONNECT packet of the client.
+//   - connect: the CONNECT packet of the client, with properties.
 //   - aliases: how many topic aliases the client wants to send.
 //
 // Returns:
@@ -94,10 +94,10 @@ func newConnection(connect *packet.Connect, answer *packet.ConnAck) Connection {
 func (c *Connection) terms(connect *packet.Connect, aliases uint16) session.Terms {
 	return session.Terms{
 		ClientID: c.ClientID, MaximumPacketSize: c.MaximumPacketSize, SendMaximum: c.ReceiveMaximum,
-		SendAliases: min(aliases, c.TopicAliasMaximum), ReceiveMaximum: 0, ReceiveAliases: 0,
-		MaximumQoS: c.MaximumQoS, Version: c.Version, Lasting: !connect.CleanStart, Present: c.SessionPresent,
-		Retain: c.RetainAvailable, Wildcards: c.WildcardSubscriptions, Identifiers: c.SubscriptionIdentifiers,
-		Shared: c.SharedSubscriptions,
+		SendAliases: min(aliases, c.TopicAliasMaximum), ReceiveMaximum: connect.Properties.ReceiveMaximum,
+		ReceiveAliases: connect.Properties.TopicAliasMaximum, MaximumQoS: c.MaximumQoS, Version: c.Version,
+		Lasting: !connect.CleanStart, Present: c.SessionPresent, Retain: c.RetainAvailable,
+		Wildcards: c.WildcardSubscriptions, Identifiers: c.SubscriptionIdentifiers, Shared: c.SharedSubscriptions,
 	}
 }
 

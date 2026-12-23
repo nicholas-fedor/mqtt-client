@@ -192,7 +192,7 @@ func TestConnectAsksForCredentials(t *testing.T) {
 		go func() { _ = client.Connect(t.Context()) }()
 
 		network.Accept().Expect(wire.Packet(
-			0x10, wire.Data("MQTT"), []byte{5, 0xC2}, wire.U16(60), wire.Properties(), wire.Data("c"),
+			0x10, wire.Data("MQTT"), []byte{5, 0xC2}, wire.U16(60), wire.Properties(receiveMaximum), wire.Data("c"),
 			wire.Data("u"), wire.Data("p"),
 		))
 	})

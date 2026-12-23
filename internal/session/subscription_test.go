@@ -41,16 +41,21 @@ func TestUnsubscribe(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		codes   []packet.ReasonCode
-		want    []string
-		version packet.Version
+		name string
+		// The packet has the codes, and the caller gets those that it wants.
+		codes, want []packet.ReasonCode
+		left        []string
+		version     packet.Version
 	}{
 		{
-			name: "5.0", version: packet.V5, want: []string{"client", "subscription/b"},
+			name: "5.0", version: packet.V5, left: []string{"client", "subscription/b"},
 			codes: []packet.ReasonCode{packet.NoSubscriptionExisted, packet.NotAuthorized},
+			want:  []packet.ReasonCode{packet.NoSubscriptionExisted, packet.NotAuthorized},
 		},
-		{name: "3.1.1", version: packet.V311, want: []string{"client"}},
+		{
+			name: "3.1.1", version: packet.V311, left: []string{"client"},
+			want: []packet.ReasonCode{packet.Success, packet.Success},
+		},
 	}
 
 	for _, test := range tests {
@@ -66,10 +71,10 @@ func TestUnsubscribe(t *testing.T) {
 			rig.expect(&packet.Unsubscribe{Filters: []string{"a", "b"}, PacketID: 2})
 			rig.handle(&packet.UnsubAck{PacketID: 2, ReasonCodes: test.codes})
 			require.True(t, isDone(request.Done()))
-			assert.Equal(t, test.codes, request.Answer().Codes)
+			assert.Equal(t, test.want, request.Answer().Codes)
 
 			rig.next()
-			assert.Equal(t, test.want, keys(rig.records))
+			assert.Equal(t, test.left, keys(rig.records))
 		})
 	}
 }

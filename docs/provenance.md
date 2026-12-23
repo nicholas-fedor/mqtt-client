@@ -12,4 +12,5 @@ Each part of the client gets a row here in the change that adds it. The row name
 | Connections | The specifications of MQTT 5.0 and 3.1.1. |
 | Sessions | The specifications of MQTT 5.0 and 3.1.1. |
 | Publishing | The specifications of MQTT 5.0 and 3.1.1. |
+| Receiving | The specifications of MQTT 5.0 and 3.1.1. |
 | [filestore](../filestore) | The documentation of `fsync`, `rename` and `flock` in the Linux manual pages, and that of `CreateFile` for Windows. |

@@ -50,6 +50,11 @@ func (r *requests) answered(
 		)
 	}
 
+	if len(codes) == 0 {
+		// The packet stands for a success with each topic filter.
+		codes = slices.Repeat([]packet.ReasonCode{packet.Success}, len(filters))
+	}
+
 	r.pending = slices.Delete(r.pending, position, position+1)
 	r.identifiers.release(id)
 
@@ -58,7 +63,7 @@ func (r *requests) answered(
 	for index, filter := range filters {
 		var refusal error
 
-		if len(codes) > 0 && codes[index].IsError() {
+		if codes[index].IsError() {
 			refusal = r.hooks.Refusal(kind, codes[index], filter, properties)
 			refusals = append(refusals, refusal)
 		}
@@ -121,6 +126,9 @@ func (r *requests) settle(request *Request, index int, refusal error) {
 		r.hooks.Report(refusal)
 	case refusal != nil:
 		// The subscription stays as it was.
+		if request.abandoned {
+			r.hooks.Report(refusal)
+		}
 	case request.subscribe == nil:
 		r.forget(filters[index])
 	default:

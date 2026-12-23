@@ -24,6 +24,11 @@ func TestConfigConnect(t *testing.T) {
 		return append(append(wire.Data("MQTT"), version, flags), wire.U16(keepAlive)...)
 	}
 
+	limits := Config{
+		KeepAlive: 1001 * time.Millisecond, MaximumPacketSize: 1000, OmitProblemInformation: true, ReceiveMaximum: 5,
+		InboundTopicAliases: 6,
+	}
+
 	tests := []struct {
 		name    string
 		want    []byte
@@ -32,18 +37,19 @@ func TestConfigConnect(t *testing.T) {
 	}{
 		{
 			"limits", wire.Packet(
-				0x10, name(5, 2, 2), wire.Properties([]byte{0x17, 0}, wire.Property(0x27, wire.U32(1000))), wire.Data("c"),
-			), Config{KeepAlive: 1001 * time.Millisecond, MaximumPacketSize: 1000, OmitProblemInformation: true}, V5,
+				0x10, name(5, 2, 2), wire.Properties(
+					[]byte{0x17, 0}, wire.Property(0x21, wire.U16(5)), wire.Property(0x22, wire.U16(6)),
+					wire.Property(0x27, wire.U32(1000)),
+				), wire.Data("c"),
+			), limits, V5,
 		},
 		{
-			"limits in 3.1.1", wire.Packet(0x10, name(4, 2, 2), wire.Data("c")),
-			Config{KeepAlive: 1001 * time.Millisecond, MaximumPacketSize: 1000, OmitProblemInformation: true},
-			V311,
+			"limits in 3.1.1", wire.Packet(0x10, name(4, 2, 2), wire.Data("c")), limits, V311,
 		},
 		{
 			"requests", wire.Packet(
 				0x10, name(5, 2, 0), wire.Properties(
-					wire.Property(0x15, wire.Data("STUB")), []byte{0x19, 1}, wire.Pair("k", "v"),
+					wire.Property(0x15, wire.Data("STUB")), []byte{0x19, 1}, receiveMaximum, wire.Pair("k", "v"),
 				), wire.Data("c"),
 			), Config{
 				KeepAlive: NoKeepAlive, RequestResponseInformation: true, Authenticator: new(stubAuthenticator),
@@ -52,13 +58,13 @@ func TestConfigConnect(t *testing.T) {
 		},
 		{
 			"will", wire.Packet(
-				0x10, name(5, 0xEE, 60), wire.Properties(), wire.Data("c"), wire.Properties(),
+				0x10, name(5, 0xEE, 60), wire.Properties(receiveMaximum), wire.Data("c"), wire.Properties(),
 				wire.Data("gone"), wire.Data("w"), wire.Data("u"), wire.Data("p"),
 			), Config{Will: &Will{Message: message}, Username: "u", Password: []byte("p")}, V5,
 		},
 		{
 			"will with a delay", wire.Packet(
-				0x10, name(5, 0x2E, 60), wire.Properties(), wire.Data("c"),
+				0x10, name(5, 0x2E, 60), wire.Properties(receiveMaximum), wire.Data("c"),
 				wire.Properties(wire.Property(0x18, wire.U32(2))), wire.Data("gone"), wire.Data("w"),
 			), Config{Will: &Will{Message: message, Delay: 1500 * time.Millisecond}}, V5,
 		},

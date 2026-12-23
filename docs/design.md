@@ -32,6 +32,10 @@ This document explains how the client is built and why.
   - [Mistakes and Refusals](#mistakes-and-refusals)
   - [One Queue](#one-queue)
   - [When a Call Gives Up](#when-a-call-gives-up)
+- [Receiving](#receiving)
+  - [One Handler at a Time](#one-handler-at-a-time)
+  - [Messages That Wait](#messages-that-wait)
+  - [Subscribing](#subscribing)
 - [Session Files](#session-files)
   - [One Journal](#one-journal)
   - [Torn Writes and Damage](#torn-writes-and-damage)
@@ -207,7 +211,33 @@ All messages go through one queue, also those at QoS 0. The queue has a limit in
 
 The end of the context takes a message out of the queue. A message that was sent cannot be taken back, since the broker may have it. The call then returns `ErrUnconfirmed`, and the exchange goes on without it. If the message fails later, nobody waits for the error, so it goes to `OnError`.
 
+A call that subscribes or unsubscribes gives up in the same way. It returns the refusals that have arrived, and a later one goes to `OnError`.
+
 A `Publication` differs in that its message never depends on a context. The end of a wait changes nothing for the message, and the outcome stays available.
+
+## Receiving
+
+### One Handler at a Time
+
+All messages go to one handler, one at a time and in the order in which they arrived. MQTT promises that order for each topic, and handlers that run side by side would lose it. An application that wants more speed can start goroutines of its own and acknowledge the messages from there.
+
+The handler runs in a goroutine of its own, so the connection stays alive however long it takes. 
+
+After `Disconnect` no further message goes to the handler. The client does not acknowledge those that wait, so a broker that keeps the session sends them again. Disconnecting does not wait for a handler that is running, because that handler may be the one that disconnects. When the client stops for another reason, the messages that wait count as dropped. The context of the handler ends once the connection is closed. A handler can therefore disconnect with its own context, and the broker still gets the DISCONNECT packet. When a handler gives up at the end of its context, its message is not acknowledged.
+
+### Messages That Wait
+
+Receive Maximum bounds the messages at QoS 1 and 2. The broker stops sending when that many are not acknowledged, and it keeps the rest. The protocol sets 65,535 when the client names no limit, so the client names 256. A limit in bytes on top would have to end the connection, and the broker would then send the same messages again.
+
+Nothing in the protocol holds back messages at QoS 0. When the handler does not keep up, the client drops the newest of them, as the QoS permits. The application learns of one message each minute, and a counter has all of them. An error for each would add to the load that caused it.
+
+3.1.1 has no Receive Maximum. How many messages at QoS 1 and 2 can wait is then up to the broker.
+
+### Subscribing
+
+A SUBSCRIBE packet has one Subscription Identifier for all of its topic filters. One call can still ask for several, and the client then sends more than one packet. The answers come back in the order of the subscriptions.
+
+A client without a handler cannot subscribe, since the messages would go nowhere. It can still get messages from an earlier session. The client acknowledges those, because the broker would otherwise keep them for ever. They count as dropped, and the application learns of it. The same holds for a message that matches no topic filter of a `Router`.
 
 ## Session Files
 
