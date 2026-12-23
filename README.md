@@ -1,0 +1,245 @@
+<!-- markdownlint-disable MD033 MD041 -->
+<div align="center">
+
+<img src=".github/assets/logo.svg" alt="mqtt-client logo" width="160">
+
+# mqtt-client
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/nicholas-fedor/mqtt-client.svg)](https://pkg.go.dev/github.com/nicholas-fedor/mqtt-client)
+[![Coverage](https://codecov.io/gh/nicholas-fedor/mqtt-client/graph/badge.svg)](https://codecov.io/gh/nicholas-fedor/mqtt-client)
+[![License](https://img.shields.io/github/license/nicholas-fedor/mqtt-client)](LICENSE)
+
+An MQTT 5.0 and 3.1.1 client library for Go.
+
+</div>
+
+## Features
+
+- MQTT 5.0 and 3.1.1, chosen by what the broker accepts
+- Every packet, property and QoS level, checked against both specifications ([Conformance](docs/conformance.md))
+- Automatic reconnecting that resumes the session and finishes what was under way
+- Errors that carry the broker's reason code and reason string
+- Session state in memory or on disk
+- Automatic or manual acknowledgement, always in the order the specification asks for
+- Wills, shared subscriptions, topic aliases, enhanced authentication and flow control
+- TCP, TLS, WebSocket, or any `net.Conn` you supply
+- No dependencies beyond the standard library
+
+## Usage
+
+### Prerequisites
+
+- Requires Go 1.27+.
+
+### Installation
+
+To add the module:
+
+```sh
+go get github.com/nicholas-fedor/mqtt-client
+```
+
+Add the following import:
+
+```go
+import "github.com/nicholas-fedor/mqtt-client"
+```
+
+> [!NOTE]
+> The import path ends in `mqtt-client`, but the package is named `mqtt`.
+
+### Connecting
+
+`mqtt.New` checks the configuration, and `Connect` makes the first connection. From then on the client reconnects on its own until you disconnect it.
+
+```go
+client, err := mqtt.New(mqtt.Config{
+    Address:  "broker.example.com:8883",
+    TLS:      &tls.Config{},
+    Username: "sensor",
+    Password: []byte("secret"),
+})
+if err != nil {
+    return err
+}
+
+err = client.Connect(ctx)
+if err != nil {
+    return err
+}
+defer client.Disconnect(context.Background())
+```
+
+- Without a port, the address uses 1883, or 8883 with TLS.
+- `Connect` returns at once when the broker refuses the client, for example for a wrong password. It keeps trying after a network error until the context ends. Set `Retry` to `mqtt.NoRetry` to try only once.
+- `Credentials` takes a function in place of a fixed name and password. The client calls it for every connection, so it can supply a fresh token.
+
+### Publishing
+
+`Publish` returns once the broker has the message. At QoS 0 it returns once the message is written to the connection.
+
+```go
+_, err := client.Publish(ctx, mqtt.Message{
+    Topic:   "home/door",
+    Payload: []byte("open"),
+    QoS:     mqtt.AtLeastOnce,
+    Retain:  true,
+})
+```
+
+`PublishAsync` returns as soon as the client has taken the message, and reports its outcome later. Messages go out in the order of the calls.
+
+```go
+publication, err := client.PublishAsync(ctx, message)
+if err != nil {
+    return err
+}
+
+result, err := publication.Wait(ctx)
+```
+
+A call made without a connection waits for one. When its context ends first, the message is withdrawn, unless it was already sent. The error then matches `mqtt.ErrUnconfirmed`, since the broker may have it.
+
+### Subscribing
+
+The configuration names one handler for every message the client receives. A `Router` is a handler that picks a function by topic filter.
+
+```go
+router := mqtt.NewRouter()
+router.Handle("home/+/door", func(ctx context.Context, delivery *mqtt.Delivery) {
+    log.Printf("%s is %s", delivery.Topic, delivery.Payload)
+})
+
+client, err := mqtt.New(mqtt.Config{
+    Address: "broker.example.com",
+    Handler: router,
+})
+```
+
+`Subscribe` asks the broker for the messages:
+
+```go
+_, err := client.Subscribe(ctx, mqtt.Subscription{
+    Filter: "home/+/door",
+    QoS:    mqtt.AtLeastOnce,
+})
+```
+
+- Handlers run one at a time, in the order the messages arrived. A slow handler does not hold up the connection.
+- The client acknowledges a message when its handler returns. With `ManualAck`, call `delivery.Ack` yourself, from any goroutine.
+- The client subscribes again when the broker has lost the session.
+- A handler may call any method of the client.
+
+### Keeping a Session
+
+A session holds the subscriptions and the messages that are not acknowledged yet. By default it ends with the connection. `SessionExpiry` keeps it, so that messages at QoS 1 and 2 survive a lost connection in both directions.
+
+```go
+store, err := filestore.Open("/var/lib/sensor/mqtt")
+if err != nil {
+    return err
+}
+
+client, err := mqtt.New(mqtt.Config{
+    Address:       "broker.example.com",
+    ClientID:      "sensor-7",
+    SessionExpiry: 24 * time.Hour,
+    Store:         store,
+})
+```
+
+| Configuration | The session outlives |
+| --- | --- |
+| Neither | Nothing. It ends with the connection. |
+| `SessionExpiry` | A lost connection |
+| `SessionExpiry` and `Store` | A lost connection and a restart of the program |
+
+When the broker loses the session, each message it had not acknowledged fails with `mqtt.ErrSessionLost`. The broker may have received it. The client does not send it again, since that could deliver it twice.
+
+`Disconnect` leaves the session at the broker until it expires. `EndSession` disconnects and removes it.
+
+### Handling Errors
+
+A refusal by the broker is a `*mqtt.ReasonError`. It has the reason code and the broker's own words.
+
+```go
+_, err := client.Publish(ctx, message)
+
+if refusal, ok := errors.AsType[*mqtt.ReasonError](err); ok {
+    log.Printf("refused with %s: %s", refusal.Code, refusal.Reason)
+}
+```
+
+These errors report the rest. Check for them with `errors.Is`.
+
+| Error | Returned when |
+| --- | --- |
+| `ErrUnconfirmed` | The context ended after the message was sent, so the broker may have it |
+| `ErrSessionLost` | The broker lost the session before it acknowledged the message |
+| `ErrConnectionLost` | The connection ended before the broker answered |
+| `ErrClosed` | The client was disconnected, or has stopped |
+| `ErrUnsupported` | The broker or its protocol version does not support what the call asks for |
+| `ErrTooLarge` | The packet is larger than the broker accepts |
+
+Some errors have no call to return to. `OnError` receives them:
+
+- A failed attempt to reconnect
+- A message that nobody waits for and that was not delivered
+- A subscription that the broker refused after a reconnect
+
+### Connecting Over WebSocket
+
+WebSocket support is a module of its own, so other programs do not depend on it.
+
+```sh
+go get github.com/nicholas-fedor/mqtt-client/websocket
+```
+
+```go
+client, err := mqtt.New(mqtt.Config{
+    Address: "broker.example.com",
+    Dial:    websocket.Dialer("wss://broker.example.com/mqtt", websocket.Options{}),
+})
+```
+
+### Protocol Versions
+
+The client connects with 5.0. When the broker refuses that version, it connects again with 3.1.1. Set `Version` to `mqtt.V5` or `mqtt.V311` to use one version only.
+
+`Connection` tells which version is in use. Options that only 5.0 has give `ErrUnsupported` on a 3.1.1 connection. The client never drops them silently.
+
+## Packages
+
+| Package | Contents |
+| --- | --- |
+| [mqtt](https://pkg.go.dev/github.com/nicholas-fedor/mqtt-client) | The client |
+| [packet](https://pkg.go.dev/github.com/nicholas-fedor/mqtt-client/packet) | Every packet of both versions, read and written in both directions, with the rules for topics |
+| [filestore](https://pkg.go.dev/github.com/nicholas-fedor/mqtt-client/filestore) | Session state on disk |
+| [websocket](https://pkg.go.dev/github.com/nicholas-fedor/mqtt-client/websocket) | Connections over WebSocket, in a module of its own |
+
+`packet` and `filestore` do not import the client. Use `packet` alone to build a test broker, a proxy or a protocol analyzer.
+
+## Out of Scope
+
+- A broker
+- MQTT 3.1 and MQTT-SN
+- Payload formats, such as Sparkplug
+
+## Versioning
+
+Releases follow [Semantic Versioning](https://semver.org).
+
+## Documentation
+
+- [Conformance](docs/conformance.md) lists the requirements of both specifications, with the test for each.
+- [Design](docs/design.md) explains how the client is built and why.
+- [References](docs/references.md) lists the documents and projects the code draws on.
+- [Provenance](docs/provenance.md) gives the source of each part of the code.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) covers setup, testing and the rules for changes.
+
+## License
+
+mqtt-client is licensed under the [Apache License 2.0](LICENSE).

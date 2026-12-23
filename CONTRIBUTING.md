@@ -1,0 +1,203 @@
+# Contributing to mqtt-client
+
+Thank you for helping with the client. This guide explains how to work on it and test it. Coding agents also follow [AGENTS.md](AGENTS.md).
+
+## Contents
+
+- [Contents](#contents)
+- [Setup](#setup)
+- [The Gate](#the-gate)
+- [Other Tasks](#other-tasks)
+- [Modules](#modules)
+- [Packages](#packages)
+- [Client Rules](#client-rules)
+  - [Conformance](#conformance)
+  - [Dependencies](#dependencies)
+  - [Untrusted Input](#untrusted-input)
+  - [Blocking](#blocking)
+  - [Sources](#sources)
+- [Code Style](#code-style)
+- [Tests](#tests)
+- [Documentation](#documentation)
+- [Commit Messages](#commit-messages)
+- [Pull Requests](#pull-requests)
+- [AI-Assisted Contributions](#ai-assisted-contributions)
+- [License](#license)
+
+## Setup
+
+| Tool | Needed for |
+| --- | --- |
+| [Go](https://go.dev/dl/), the version in `go.mod` | Building and testing |
+| [Task](https://taskfile.dev) | Running the tasks |
+| [golangci-lint](https://golangci-lint.run) v2 | `task fmt` and `task lint` |
+| [betteralign](https://github.com/dkorunic/betteralign) | Aligning struct fields in `task fmt` and `task lint` |
+| [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck) | `task vuln` |
+
+```sh
+git clone https://github.com/nicholas-fedor/mqtt-client.git
+cd mqtt-client
+task check
+```
+
+The race detector needs cgo and a C toolchain. Where there is none, set `MQTT_CLIENT_RACE` to an empty value.
+
+## The Gate
+
+Every change must pass `task check`. It runs these tasks in order:
+
+1. `fmt` formats the code with golangci-lint and aligns struct fields with betteralign.
+2. `vet` runs go vet for the host, then for linux/arm64, linux/386, darwin/arm64 and windows/amd64.
+3. `modernize` fails when `go fix` suggests a change. `FIX=true task modernize` applies them.
+4. `test` runs every test with the race detector and fails below 80% coverage.
+5. `lint` checks that `go.mod` is tidy, then runs golangci-lint and betteralign. It must report 0 issues.
+6. `vuln` reports known vulnerabilities with govulncheck.
+
+CI runs the tests on Linux, macOS and Windows. It also runs golangci-lint, gosec and govulncheck. It has no coverage gate, so only `task check` runs the whole gate.
+
+## Other Tasks
+
+| Task | What it does |
+| --- | --- |
+| `task bench` | Runs the benchmarks with allocation counts |
+| `task fuzz` | Runs each fuzz target for 30 seconds. `FUZZTIME=10m` sets another length |
+| `task update` | Updates every dependency to its latest release and tidies each `go.mod` |
+| `task clean` | Removes the coverage profiles |
+
+## Modules
+
+The repository holds more than one Go module. The core module is at the root and depends on nothing but the standard library. A part that needs another dependency is a nested module with its own `go.mod`. Go commands stop at the edge of a module, so each task runs in every module.
+
+## Packages
+
+The public packages are `mqtt` at the root, `packet`, `filestore` and `websocket`. The [README](README.md#packages) lists them, and their package documentation describes them.
+
+| Internal package | Role |
+| --- | --- |
+| `internal/session` | Holds the session state and hands out packet identifiers |
+| `internal/mqtttest` | A scripted broker for tests, with its own field definitions |
+
+## Client Rules
+
+These rules keep the client's goals. [Design](docs/design.md) gives the reasons for each.
+
+### Conformance
+
+The client meets every requirement that MQTT 5.0 and 3.1.1 place on a client. [Conformance](docs/conformance.md) lists each one by its number, with the test that proves it. A change that meets a requirement updates its row in the same commit.
+
+An option that a connection cannot carry is an error. Never drop one silently.
+
+### Dependencies
+
+Production code in the core module imports only the standard library and the module's own packages. `packet` and `filestore` import nothing of the module. Tests may also import testify. depguard enforces these rules.
+
+### Untrusted Input
+
+Everything a broker sends is untrusted. A length or a limit in a packet never sizes an allocation. Bound it by the bytes that arrive.
+
+### Blocking
+
+- The goroutine that reads the connection never waits for a handler or for a caller.
+- Every call that waits takes a context. It also ends when the client stops.
+- A read deadline only ends a connection. Never use one to wake the reader, since some connections cannot be used after a deadline has passed.
+- Each write to the connection holds one or more whole packets and is never empty.
+
+### Sources
+
+Code comments cite no sources, except the number of a requirement in a test. [References](docs/references.md) lists every source, and [Provenance](docs/provenance.md) says what each part was written from. Code adapted from another project gets a row in Provenance with its licence. Any source may be studied for how it behaves. Code is adapted only from sources in the public domain or under a permissive licence, such as MIT, BSD, ISC or Apache-2.0. Code under the GPL, LGPL, MPL or EPL is never adapted.
+
+## Code Style
+
+- Every Go file starts with the copyright line and `SPDX-License-Identifier: Apache-2.0`.
+- Every package has a `doc.go`. Every declaration has a doc comment, with `Parameters:` and `Returns:` sections on functions and methods.
+- A doc comment opens with a one-sentence summary. Details go in a paragraph of their own.
+- Comments describe what the code does now and why, never its history.
+- Names follow the vocabulary of the specification. A type is named for the data it holds, never for an operation or a feature.
+- Errors are package sentinels such as `ErrMalformed`, wrapped with `%w` and checked with `errors.Is`.
+- Struct literals set every field, and every `switch` has a `default`.
+- Lines stay within 120 columns, and files within 400 lines.
+- Imports form three groups: the standard library, third-party modules, then `github.com/nicholas-fedor/mqtt-client`.
+- Every `//nolint` names the linter and gives a reason.
+
+## Tests
+
+Each production file has a white-box test file. A package can also have the other files below.
+
+| File | Holds |
+| --- | --- |
+| `<file>_test.go` | White-box tests of one production file |
+| `<pkg>_integration_test.go` | Black-box tests that use only the package's exported API |
+| `<pkg>_fuzz_test.go` | Fuzz targets |
+| `<pkg>_benchmark_test.go` | Benchmarks of the paths that every message takes |
+| `<pkg>_example_test.go` | Examples of a public package's API |
+
+- **Style:** tests are table-driven with `t.Run` and call `t.Parallel()` wherever it is safe. Every test, table and helper has a doc comment. testify's `require` makes fatal checks and `assert` the rest.
+- **Requirements:** a test that proves a requirement names its number, such as `MQTT-3.1.2-20`, in its doc comment.
+- **Bytes:** tests of the client compare the bytes on the connection with those of `internal/mqtttest`. It does not use `packet`, so a mistake in one shows up against the other.
+- **Time:** tests that depend on time use `testing/synctest`. No test sleeps on the real clock.
+- **Fuzzing:** a crasher stays as a regression seed under the package's `testdata/fuzz/<FuzzName>/`.
+- **Network:** `go test` never leaves the machine.
+- **Bugs:** a test that exposes a bug stays in the suite. Fix the bug rather than weaken the test.
+
+## Documentation
+
+- [README.md](README.md) is for users of the module.
+- [Design](docs/design.md) records the decisions behind each part. A change of behavior updates its section and the contents list in the same commit.
+- [Conformance](docs/conformance.md) maps the requirements of both specifications to tests.
+- [References](docs/references.md) and [Provenance](docs/provenance.md) gain a row for each new source.
+- Markdown is never hard-wrapped, and headings capitalize every major word.
+
+## Commit Messages
+
+The project uses [Conventional Commits](https://www.conventionalcommits.org) with the Angular types:
+
+```text
+<type>(<scope>): <subject>
+
+- <bullet point 1>
+- <bullet point 2>
+- <bullet point 3>
+```
+
+- **Types:** `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore` and `revert`.
+- **Scope** names the package the change lives in, such as `packet`. A change to the root package, or one across packages, has no scope.
+- **Subject:** imperative, lower case, no trailing period.
+- **Body:** up to 5 bullet points, most significant first, each imperative and starting with a capital letter. No prose body.
+- Add a footer only for a breaking change or an issue reference.
+
+## Pull Requests
+
+- Open pull requests against `main`. Keep each one to a single change.
+- The title uses the commit format.
+- The body follows this layout:
+
+  ```markdown
+  This PR <brief 2-3 sentence description>
+
+  ## Problem
+
+  <prose>
+
+  ## Solution
+
+  <prose>
+
+  ## Changes
+
+  - <flat bullet>
+  - <flat bullet>
+  ```
+
+- State in the body that `task check` passes. Every CI check must pass too.
+
+## AI-Assisted Contributions
+
+AI tools are welcome, on the same terms as any other code:
+
+- You review and understand every line you submit.
+- You can explain what it does and why.
+- It passes the gate and the review like any other change.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the [Apache License 2.0](LICENSE).

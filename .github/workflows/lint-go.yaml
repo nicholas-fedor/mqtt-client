@@ -1,0 +1,60 @@
+---
+name: Lint Go
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches:
+      - main
+    paths:
+      - "**.go"
+      - "**/testdata/**"
+      - "**/go.mod"
+      - "**/go.sum"
+      - build/golangci-lint/**
+  pull_request:
+    paths:
+      - "**.go"
+      - "**/testdata/**"
+      - "**/go.mod"
+      - "**/go.sum"
+      - build/golangci-lint/**
+
+permissions:
+  contents: read # Set default read-only permissions
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Run Golangci-lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # For checking out the code
+      pull-requests: read # For golangci-lint to read the pull request
+    steps:
+      - name: Harden the Runner (Step Security)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: true
+          cache-dependency-path: "**/go.sum"
+          go-version-file: go.mod
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          args: --timeout=5m --config=build/golangci-lint/golangci-lint.yaml
+          only-new-issues: false

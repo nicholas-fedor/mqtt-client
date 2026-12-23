@@ -1,0 +1,136 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: "3"
+
+silent: true
+
+vars:
+  LINT_CONFIG: "{{.ROOT_DIR}}/build/golangci-lint/golangci-lint.yaml"
+  # MODULES lists the directory of every Go module, since ./... stops at the edge of a module.
+  MODULES:
+    sh: find . -name go.mod -not -path './.git/*' -exec dirname {} \; | sort
+  # RACE turns on the race detector, which needs cgo. Set MQTT_CLIENT_RACE to an empty value where
+  # no C toolchain exists.
+  RACE:
+    sh: echo "${MQTT_CLIENT_RACE--race}"
+
+tasks:
+  default:
+    desc: "Show available tasks"
+    cmds:
+      - task --list-all
+
+  fmt:
+    desc: "Format code with golangci-lint fmt and align structs with betteralign"
+    cmds:
+      - for: { var: MODULES }
+        cmd: |
+          cd "{{.ITEM}}"
+          golangci-lint fmt --config "{{.LINT_CONFIG}}" ./...
+          betteralign -apply ./...
+
+  vet:
+    desc: "Run go vet for the host and for Linux, macOS and Windows without cgo"
+    cmds:
+      - for: { var: MODULES }
+        cmd: |
+          cd "{{.ITEM}}"
+          go vet ./...
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go vet ./...
+          GOOS=linux GOARCH=386 CGO_ENABLED=0 go vet ./...
+          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
+
+  modernize:
+    desc: "Fail when go fix suggests modernizations, or apply them with FIX=true"
+    cmds:
+      - for: { var: MODULES }
+        cmd: |
+          cd "{{.ITEM}}"
+          if [ "{{.FIX}}" = "true" ]; then
+            go fix ./...
+          else
+            out="$(go fix -diff ./...)"
+            if [ -n "$out" ]; then
+              echo "$out"
+              echo "go fix suggests changes, run FIX=true task modernize"
+              exit 1
+            fi
+          fi
+
+  test:
+    desc: "Run tests with race detection and a coverage gate"
+    vars:
+      COVERAGE_MIN: "80"
+    cmds:
+      - for: { var: MODULES }
+        cmd: |
+          cd "{{.ITEM}}"
+          go test {{.RACE}} -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out \
+            | awk -v module="{{.ITEM}}" -v min={{.COVERAGE_MIN}} '/^total:/ { gsub(/%/, "", $3);
+                if ($3 + 0 < min + 0) {
+                  printf "%s: coverage %.1f%% is below the %s%% gate\n", module, $3, min
+                  exit 1
+                }
+                printf "%s: coverage %.1f%% meets the %s%% gate\n", module, $3, min }'
+
+  lint:
+    desc: "Check every go.mod is tidy, then run golangci-lint and betteralign"
+    cmds:
+      - for: { var: MODULES }
+        cmd: |
+          cd "{{.ITEM}}"
+          go mod tidy -diff
+          golangci-lint run --config "{{.LINT_CONFIG}}" ./...
+          betteralign ./...
+
+  bench:
+    desc: "Run benchmarks"
+    cmds:
+      - for: { var: MODULES }
+        cmd: cd "{{.ITEM}}" && go test -bench=. -benchmem -run='^$' ./...
+
+  fuzz:
+    desc: "Run fuzz targets for 30s each, or FUZZTIME=<duration> to override"
+    # go test fuzzes one target in one package per run, so the loop lists each package's fuzz
+    # targets and runs them one at a time, anchored so that one name cannot match another.
+    # Go spends up to 60 seconds minimizing each input that reaches new code, which takes up the
+    # whole run when the inputs are long. Ten tries per input leave the time for new inputs.
+    cmds:
+      - for: { var: MODULES }
+        cmd: |
+          cd "{{.ITEM}}"
+          for pkg in $(go list ./...); do
+            for target in $(go test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true); do
+              echo "fuzzing $pkg $target"
+              go test -run='^$' -fuzz="^${target}\$" -fuzztime={{.FUZZTIME | default "30s"}} -fuzzminimizetime=10x "$pkg"
+            done
+          done
+
+  vuln:
+    desc: "Report known vulnerabilities in the dependency graph"
+    cmds:
+      - for: { var: MODULES }
+        cmd: cd "{{.ITEM}}" && govulncheck ./...
+
+  update:
+    desc: "Update every dependency, test-only ones included, to its latest release and tidy go.mod"
+    cmds:
+      - for: { var: MODULES }
+        cmd: cd "{{.ITEM}}" && go get -u -t ./... && go mod tidy
+
+  check:
+    desc: "Run fmt, vet, modernize, test, lint, then vuln"
+    cmds:
+      - task: fmt
+      - task: vet
+      - task: modernize
+      - task: test
+      - task: lint
+      - task: vuln
+
+  clean:
+    desc: "Remove the coverage profiles"
+    cmds:
+      - find . -name coverage.out -not -path './.git/*' -delete

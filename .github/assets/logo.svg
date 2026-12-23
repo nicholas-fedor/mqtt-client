@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="mqtt-client logo">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#4f46e5"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#g)"/>
+  <g fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M62 128 H100"/>
+    <path d="M150 111 L181 86"/>
+    <path d="M150 145 L181 170"/>
+    <path d="M74 118 L86 128 L74 138"/>
+    <path d="M167 86 H181 L178 100"/>
+    <path d="M178 156 L181 170 H167"/>
+  </g>
+  <circle cx="128" cy="128" r="28" fill="#fff"/>
+  <circle cx="45" cy="128" r="15" fill="none" stroke="#fff" stroke-width="7"/>
+  <circle cx="195" cy="75" r="15" fill="none" stroke="#fff" stroke-width="7"/>
+  <circle cx="195" cy="181" r="15" fill="none" stroke="#fff" stroke-width="7"/>
+</svg>
