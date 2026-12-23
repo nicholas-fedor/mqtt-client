@@ -19,6 +19,13 @@
       "enabled": true
     },
     {
+      "description": "A new major version of a Go module has another path, so only the module that imports it can move to it",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["indirect"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "Handle Go toolchain updates",
       "matchManagers": ["gomod"],
       "matchDepNames": ["go"],
