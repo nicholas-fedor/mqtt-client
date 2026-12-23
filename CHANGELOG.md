@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- **renovate:** Skip major updates of indirect Go modules by @nicholas-fedor in [#8](https://github.com/nicholas-fedor/mqtt-client/pull/8)
 - **deps:** Update module go.yaml.in/yaml/v3 to v3.0.6 by @renovate[bot] in [#1](https://github.com/nicholas-fedor/mqtt-client/pull/1)
 - **deps:** Update codecov/codecov-action action to v7.2.0 by @renovate[bot] in [#2](https://github.com/nicholas-fedor/mqtt-client/pull/2)
 - Prepare releases of both modules by @nicholas-fedor
@@ -46,9 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### New Contributors
 
+- @nicholas-fedor made their first contribution in [#8](https://github.com/nicholas-fedor/mqtt-client/pull/8)
+- @github-actions[bot] made their first contribution in [#6](https://github.com/nicholas-fedor/mqtt-client/pull/6)
 - @renovate[bot] made their first contribution in [#1](https://github.com/nicholas-fedor/mqtt-client/pull/1)
-- @github-actions[bot] made their first contribution in [#5](https://github.com/nicholas-fedor/mqtt-client/pull/5)
-- @nicholas-fedor made their first contribution
 
 ## Compare Releases
 
