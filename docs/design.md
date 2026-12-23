@@ -36,6 +36,13 @@ This document explains how the client is built and why.
   - [One Handler at a Time](#one-handler-at-a-time)
   - [Messages That Wait](#messages-that-wait)
   - [Subscribing](#subscribing)
+- [Reconnecting](#reconnecting)
+  - [Which Errors End an Attempt](#which-errors-end-an-attempt)
+  - [Waiting Between Attempts](#waiting-between-attempts)
+  - [Calls Without a Connection](#calls-without-a-connection)
+  - [Whose Session It Is](#whose-session-it-is)
+  - [Sessions in a Store](#sessions-in-a-store)
+  - [Ending a Session](#ending-a-session)
 - [Session Files](#session-files)
   - [One Journal](#one-journal)
   - [Torn Writes and Damage](#torn-writes-and-damage)
@@ -221,7 +228,7 @@ A `Publication` differs in that its message never depends on a context. The end 
 
 All messages go to one handler, one at a time and in the order in which they arrived. MQTT promises that order for each topic, and handlers that run side by side would lose it. An application that wants more speed can start goroutines of its own and acknowledge the messages from there.
 
-The handler runs in a goroutine of its own, so the connection stays alive however long it takes. 
+The handler runs in a goroutine of its own, so the connection stays alive however long it takes. The queue belongs to the client and not to a connection. The messages that wait are still handled after the connection is lost. 
 
 After `Disconnect` no further message goes to the handler. The client does not acknowledge those that wait, so a broker that keeps the session sends them again. Disconnecting does not wait for a handler that is running, because that handler may be the one that disconnects. When the client stops for another reason, the messages that wait count as dropped. The context of the handler ends once the connection is closed. A handler can therefore disconnect with its own context, and the broker still gets the DISCONNECT packet. When a handler gives up at the end of its context, its message is not acknowledged.
 
@@ -238,6 +245,50 @@ Nothing in the protocol holds back messages at QoS 0. When the handler does not 
 A SUBSCRIBE packet has one Subscription Identifier for all of its topic filters. One call can still ask for several, and the client then sends more than one packet. The answers come back in the order of the subscriptions.
 
 A client without a handler cannot subscribe, since the messages would go nowhere. It can still get messages from an earlier session. The client acknowledges those, because the broker would otherwise keep them for ever. They count as dropped, and the application learns of it. The same holds for a message that matches no topic filter of a `Router`.
+
+## Reconnecting
+
+### Which Errors End an Attempt
+
+`Connect` tries again after an error of the network, a broker that does not answer, and a refusal that says that the broker is too busy. Nothing has to change for the next attempt to succeed. A wrong password, a certificate that does not check out or a server that does not speak MQTT needs someone to act, so the call returns at once.
+
+After the first connection the client tries again after every error. The broker has accepted it before, so a refusal can be the fault of a broker that is starting up. Each failed attempt goes to `OnError`.
+
+One reason always stops the client. When another client has taken over the session, coming back would throw that one off, and the two would take turns for ever.
+
+### Waiting Between Attempts
+
+The wait is a second at first, doubles with each failure and stays at a minute. Up to half of it is left to chance, so that many clients do not come back in the same moment after a broker restarts.
+
+A connection counts as a success only after a minute. A broker can accept a client and end the connection right after that, for example because of a message that it does not like. Starting again with a short wait each time would then load both sides without an end.
+
+### Calls Without a Connection
+
+A call that publishes or subscribes waits for the next connection. When its context ends first, the error also has the reason why there is no connection. A timeout alone would hide a password that has expired.
+
+### Whose Session It Is
+
+The broker and the client each hold a part of a session. The two parts belong together, so the client does not go on with a session of which it has no part. When the broker resumes one, the client leaves, connects once to discard it, and starts again.
+
+A clean start would avoid that detour, but it does not suit a session that is to last. In 3.1.1 such a session ends with its connection. In 5.0 it can have an expiry, yet a widely used broker does not save it and loses it when it restarts. The client therefore asks for a clean start only when the session ends with the connection.
+
+The answer to a CONNECT packet can get lost. A broker that has just restarted without its sessions has then made a new one, and resumes it at the next attempt as if nothing had happened. The client would wait for messages that never come. After a CONNECT packet without an answer it therefore renews its subscriptions, even when the broker resumes the session. In 5.0 it asks for the retained messages only if the subscription is new. In 3.1.1 they can come twice.
+
+For the same reason the client picks its own client identifier for a session that is to last. If the broker picked it, a lost answer would leave a session that nobody can name.
+
+`AdoptSession` is for a program without a store that wants the messages of the time when it was not running. The client has no record of the messages at QoS 2 that an earlier run received, so one of them can arrive twice. The application has to accept that, and the client does not do it on its own.
+
+### Sessions in a Store
+
+The writer hands the changes to the store before it writes the packets behind them. When the store fails, nothing of that batch is written and the connection ends. The changes stay in memory, and the next connection starts with them.
+
+A message at QoS 2 is in the store as soon as the application has acknowledged it. The PUBREC packet can have to wait for an earlier message or for the next connection. A later run of the program does not get the message again, even if this one ends before that.
+
+The session belongs to a client identifier. A store that holds the session of another one is an error, because its messages would reach the broker under the wrong name.
+
+### Ending a Session
+
+5.0 can end a session with the DISCONNECT packet. In 3.1.1, and when there is no connection, it takes a connection with a clean start. That connection carries no will, since its only purpose is to end. The client forgets its own part last. After an error both parts are still there, and the call can be repeated.
 
 ## Session Files
 

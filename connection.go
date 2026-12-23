@@ -29,6 +29,9 @@ type Connection struct {
 	UserProperties []UserProperty
 	// KeepAlive is the keep alive in use, or 0 when it is off.
 	KeepAlive time.Duration
+	// SessionExpiry is how long the broker keeps the session after the connection. It is [Forever] when 3.1.1
+	// keeps the session, because the broker does not say for how long.
+	SessionExpiry time.Duration
 	// MaximumPacketSize is the largest packet that the broker accepts, in bytes. It is 0 without a
 	// limit.
 	MaximumPacketSize uint32
@@ -55,13 +58,20 @@ type Connection struct {
 // newConnection returns the description of a connection that the broker accepted.
 //
 // Parameters:
-//   - connect: the CONNECT packet of the client.
+//   - connect: the CONNECT packet of the client, with properties.
 //   - answer: the CONNACK packet of the broker.
 //
 // Returns:
 //   - Connection: the description.
 func newConnection(connect *packet.Connect, answer *packet.ConnAck) Connection {
 	properties := cmp.Or(answer.Properties, new(packet.Properties))
+
+	expiry := time.Duration(valueOr(
+		properties.SessionExpiryInterval, valueOr(connect.Properties.SessionExpiryInterval, 0),
+	)) * time.Second
+	if connect.Version == V311 && !connect.CleanStart {
+		expiry = Forever
+	}
 
 	return Connection{
 		ClientID:                cmp.Or(properties.AssignedClientIdentifier, connect.ClientID),
@@ -70,6 +80,7 @@ func newConnection(connect *packet.Connect, answer *packet.ConnAck) Connection {
 		ServerReference:         properties.ServerReference,
 		UserProperties:          properties.UserProperties,
 		KeepAlive:               time.Duration(valueOr(properties.ServerKeepAlive, connect.KeepAlive)) * time.Second,
+		SessionExpiry:           expiry,
 		MaximumPacketSize:       properties.MaximumPacketSize,
 		ReceiveMaximum:          cmp.Or(properties.ReceiveMaximum, math.MaxUint16),
 		TopicAliasMaximum:       properties.TopicAliasMaximum,
@@ -96,7 +107,7 @@ func (c *Connection) terms(connect *packet.Connect, aliases uint16) session.Term
 		ClientID: c.ClientID, MaximumPacketSize: c.MaximumPacketSize, SendMaximum: c.ReceiveMaximum,
 		SendAliases: min(aliases, c.TopicAliasMaximum), ReceiveMaximum: connect.Properties.ReceiveMaximum,
 		ReceiveAliases: connect.Properties.TopicAliasMaximum, MaximumQoS: c.MaximumQoS, Version: c.Version,
-		Lasting: !connect.CleanStart, Present: c.SessionPresent, Retain: c.RetainAvailable,
+		Lasting: c.SessionExpiry > 0, Present: c.SessionPresent, Retain: c.RetainAvailable,
 		Wildcards: c.WildcardSubscriptions, Identifiers: c.SubscriptionIdentifiers, Shared: c.SharedSubscriptions,
 	}
 }

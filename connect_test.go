@@ -47,6 +47,21 @@ func TestConfigConnect(t *testing.T) {
 			"limits in 3.1.1", wire.Packet(0x10, name(4, 2, 2), wire.Data("c")), limits, V311,
 		},
 		{
+			"session expiry", wire.Packet(
+				0x10, name(5, 0, 60), wire.Properties(sessionExpiry(2), receiveMaximum), wire.Data("c"),
+			), Config{SessionExpiry: 1001 * time.Millisecond}, V5,
+		},
+		{
+			"session without an expiry", wire.Packet(
+				0x10, name(5, 0, 60), wire.Properties(sessionExpiry(math.MaxUint32), receiveMaximum), wire.Data("c"),
+			), Config{SessionExpiry: Forever}, V5,
+		},
+		{
+			"session expiry in 3.1.1", wire.Packet(0x10, name(4, 0, 60), wire.Data("c")),
+			Config{SessionExpiry: time.Second},
+			V311,
+		},
+		{
 			"requests", wire.Packet(
 				0x10, name(5, 2, 0), wire.Properties(
 					wire.Property(0x15, wire.Data("STUB")), []byte{0x19, 1}, receiveMaximum, wire.Pair("k", "v"),

@@ -46,7 +46,7 @@ type exchanger struct {
 //   - error: the reason why the authentication failed, or nil. The connection then ends too. Without a
 //     connection it is an [ErrConnectionLost], since the next one authenticates anyway.
 func (c *Client) Reauthenticate(ctx context.Context) error {
-	if c.exchanger == nil {
+	if c.opener.exchanger == nil {
 		return fmt.Errorf("%w: no Authenticator", ErrConfig)
 	}
 
@@ -58,13 +58,13 @@ func (c *Client) Reauthenticate(ctx context.Context) error {
 	ctx, release := within(ctx, transport.life)
 	defer release()
 
-	err = c.exchanger.begin(ctx)
+	err = c.opener.exchanger.begin(ctx)
 	if err != nil {
 		return err
 	}
-	defer c.exchanger.end()
+	defer c.opener.exchanger.end()
 
-	err = transport.authenticate(ctx, c.exchanger)
+	err = transport.authenticate(ctx, c.opener.exchanger)
 	if err != nil {
 		transport.fail(err)
 

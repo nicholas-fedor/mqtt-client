@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"time"
 
@@ -23,6 +24,8 @@ type handshake struct {
 	connect *packet.Connect
 	// writing is the turn to write. It guards requested and ended.
 	writing turn
+	// info describes the connection once the broker has accepted the client.
+	info Connection
 	// requested reports that the CONNECT packet is written.
 	requested bool
 	// ended reports that nothing else can be written.
@@ -150,6 +153,21 @@ func (h *handshake) converse(ctx context.Context, request []byte) (*packet.ConnA
 	}
 }
 
+// leave ends the connection that the broker has accepted.
+//
+// It takes up to a second. The broker can be busy sending, and closing at once could destroy the DISCONNECT
+// packet before the broker reads it.
+func (h *handshake) leave() {
+	limit := time.AfterFunc(drainTime, func() { _ = h.stream.conn.Close() })
+	defer limit.Stop()
+
+	_, _ = h.stream.conn.Write( //nolint:errcheck // The connection is about to close.
+		farewell(h.connect.Version, packet.NormalDisconnection, nil),
+	)
+	_, _ = io.Copy(io.Discard, h.stream.conn) //nolint:errcheck // The same.
+	_ = h.stream.conn.Close()
+}
+
 // lost describes an error of the connection.
 //
 // Parameters:
@@ -160,10 +178,16 @@ func (h *handshake) converse(ctx context.Context, request []byte) (*packet.ConnA
 //   - error: the description.
 func (h *handshake) lost(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
-		return errNoAnswer
+		return &networkError{err: errNoAnswer}
 	}
 
-	return fmt.Errorf("waiting for the CONNACK packet: %w", err)
+	described := fmt.Errorf("waiting for the CONNACK packet: %w", err)
+	if packet.CodeOf(err) != packet.UnspecifiedError {
+		// The broker does not speak the protocol.
+		return described
+	}
+
+	return &networkError{err: described}
 }
 
 // run opens the connection. After an error it closes the network connection.
@@ -173,27 +197,28 @@ func (h *handshake) lost(ctx context.Context, err error) error {
 //   - request: the bytes of the CONNECT packet.
 //
 // Returns:
-//   - *packet.ConnAck: the packet with which the broker accepted the client.
 //   - error: the reason why there is no connection, or nil.
-func (h *handshake) run(ctx context.Context, request []byte) (*packet.ConnAck, error) {
+func (h *handshake) run(ctx context.Context, request []byte) error {
 	stop := context.AfterFunc(ctx, func() {
 		// The broker can have accepted the client a moment ago. It would then publish the will of a client
 		// that disappears.
-		h.close(farewell(h.connect.Version, packet.NormalDisconnection))
+		h.close(farewell(h.connect.Version, packet.NormalDisconnection, nil))
 	})
 
 	answer, err := h.converse(ctx, request)
 	if !stop() && err == nil {
-		err = errNoAnswer
+		err = &networkError{err: errNoAnswer}
 	}
 
 	if err != nil {
 		h.close(h.stream.lastWords(err))
 
-		return nil, err
+		return err
 	}
 
-	return answer, nil
+	h.info = newConnection(h.connect, answer)
+
+	return nil
 }
 
 // write writes a packet of the client.

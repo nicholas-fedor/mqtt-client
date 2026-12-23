@@ -6,6 +6,9 @@ package mqtt
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,12 +33,21 @@ var (
 	normalEnd   = []byte{0xE0, 0}
 	accepted    = acceptedWith()
 	accepted311 = []byte{0x20, 2, 0, 0}
+	resumed     = wire.Packet(0x20, []byte{1, 0}, wire.Properties())
+	resumed311  = []byte{0x20, 2, 1, 0}
 	refusedV5   = []byte{0x20, 3, 0, 0x84, 0}
 	refusedV311 = []byte{0x20, 2, 0, 1}
 )
 
 // receiveMaximum is the property with the default Receive Maximum of the client.
 var receiveMaximum = wire.Property(0x21, wire.U16(256))
+
+// memory is a store that a test can look into. Its errors are those that the test wants.
+type memory struct {
+	records           map[string][]byte
+	loading, applying error
+	mu                sync.Mutex
+}
 
 // Continue answers a challenge.
 func (s *stubAuthenticator) Continue(_ context.Context, challenge []byte) ([]byte, error) {
@@ -64,6 +76,56 @@ func (s *stubAuthenticator) note(name string, data []byte) error {
 	return s.err[name]
 }
 
+// Apply changes the records.
+func (m *memory) Apply(save map[string][]byte, remove []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.applying != nil {
+		return m.applying
+	}
+
+	if m.records == nil {
+		m.records = map[string][]byte{}
+	}
+
+	maps.Copy(m.records, save)
+
+	for _, key := range remove {
+		delete(m.records, key)
+	}
+
+	return nil
+}
+
+// Load returns the records.
+func (m *memory) Load() (map[string][]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.loading != nil {
+		return nil, m.loading
+	}
+
+	return maps.Clone(m.records), nil
+}
+
+// fail sets the error of each later change, or nil for none.
+func (m *memory) fail(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.applying = err
+}
+
+// keys returns the keys of the records in order.
+func (m *memory) keys() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return slices.Sorted(maps.Keys(m.records))
+}
+
 // auth returns the bytes of an AUTH packet of the stub's method.
 func auth(code byte, data string) []byte {
 	return wire.Packet(0xF0, []byte{code}, wire.Properties(
@@ -81,6 +143,18 @@ func connect(keepAlive int, clientID string, properties ...[]byte) []byte {
 	)
 }
 
+// connectTo returns the bytes of a CONNECT packet for a session that outlives the connection by a minute.
+func connectTo(version Version, clientID string) []byte {
+	if version == V311 {
+		return wire.Packet(0x10, wire.Data("MQTT"), []byte{4, 0}, wire.U16(60), wire.Data(clientID))
+	}
+
+	return wire.Packet(
+		0x10, wire.Data("MQTT"), []byte{5, 0}, wire.U16(60), wire.Properties(sessionExpiry(60), receiveMaximum),
+		wire.Data(clientID),
+	)
+}
+
 // connect311 returns the bytes of a 3.1.1 CONNECT packet with a clean session.
 func connect311(keepAlive int, clientID string) []byte {
 	return wire.Packet(0x10, wire.Data("MQTT"), []byte{4, 2}, wire.U16(keepAlive), wire.Data(clientID))
@@ -91,13 +165,23 @@ func disconnect(code byte) []byte {
 	return wire.Packet(0xE0, []byte{code})
 }
 
-// newClient returns a client that connects to the network, and closes it after the test.
-func newClient(t *testing.T, network *wire.Network, config Config) *Client {
+// sessionExpiry returns the Session Expiry Interval property.
+func sessionExpiry(seconds uint32) []byte {
+	return wire.Property(0x11, wire.U32(seconds))
+}
+
+// clientFor returns a client that connects to the network, and closes it after the test. Unless the
+// configuration says otherwise, it does not connect again.
+func clientFor(t *testing.T, network *wire.Network, config Config) *Client {
 	t.Helper()
 
 	config.Dial = network.Dial
 	if config.ClientID == "" {
 		config.ClientID = "c"
+	}
+
+	if config.Retry == nil {
+		config.Retry = NoRetry
 	}
 
 	client, err := New(config)
@@ -119,7 +203,7 @@ func connecting(t *testing.T, config Config) (*Client, *wire.Network, <-chan err
 	t.Helper()
 
 	network := wire.NewNetwork(t)
-	client := newClient(t, network, config)
+	client := clientFor(t, network, config)
 
 	return client, network, start(func() error { return client.Connect(t.Context()) })
 }
@@ -155,20 +239,52 @@ func acceptedIn(version Version) []byte {
 	return accepted
 }
 
+// resumedIn returns the bytes of a CONNACK packet without properties that resumes the session.
+func resumedIn(version Version) []byte {
+	if version == V311 {
+		return resumed311
+	}
+
+	return resumed
+}
+
 // acceptedWith returns the bytes of a CONNACK packet that accepts the client with properties.
 func acceptedWith(properties ...[]byte) []byte {
 	return wire.Packet(0x20, []byte{0, 0}, wire.Properties(properties...))
 }
 
+// refusedWith returns the bytes of a 5.0 CONNACK packet that refuses the client.
+func refusedWith(code byte) []byte {
+	return wire.Packet(0x20, []byte{0, code}, wire.Properties())
+}
+
 // published returns the bytes of a 5.0 PUBLISH packet. The first byte holds the flags, and a packet
 // identifier of 0 stands for none.
 func published(first byte, topic string, id int, payload string, properties ...[]byte) []byte {
-	var identifier []byte
-	if id != 0 {
-		identifier = wire.U16(id)
+	return wire.Packet(first, wire.Data(topic), identifier(id), wire.Properties(properties...), []byte(payload))
+}
+
+// message311 returns the bytes of a 3.1.1 PUBLISH packet, in the same way as published.
+func message311(first byte, topic string, id int, payload string) []byte {
+	return wire.Packet(first, wire.Data(topic), identifier(id), []byte(payload))
+}
+
+// publishedIn returns the bytes of a PUBLISH packet without properties, in the same way as published.
+func publishedIn(version Version, first byte, topic string, id int, payload string) []byte {
+	if version == V311 {
+		return message311(first, topic, id, payload)
 	}
 
-	return wire.Packet(first, wire.Data(topic), identifier, wire.Properties(properties...), []byte(payload))
+	return published(first, topic, id, payload)
+}
+
+// identifier returns the bytes of a packet identifier, or none for 0.
+func identifier(id int) []byte {
+	if id == 0 {
+		return nil
+	}
+
+	return wire.U16(id)
 }
 
 // ignore is a handler for the tests that do not look at the messages.

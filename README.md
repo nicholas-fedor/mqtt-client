@@ -50,7 +50,7 @@ import "github.com/nicholas-fedor/mqtt-client"
 
 ### Connecting
 
-`mqtt.New` checks the configuration, and `Connect` makes the first connection. From then on the client reconnects on its own until you disconnect it.
+`mqtt.New` checks the configuration, and `Connect` makes the first connection. From then on the client reconnects on its own until you disconnect it. It stops by itself only when another client takes over its session or when `Retry` gives up. `Done` and `Err` tell you when and why.
 
 ```go
 client, err := mqtt.New(mqtt.Config{
@@ -71,7 +71,8 @@ defer client.Disconnect(context.Background())
 ```
 
 - Without a port, the address uses 1883, or 8883 with TLS.
-- `Connect` returns at once when the broker refuses the client, for example for a wrong password. It keeps trying after a network error until the context ends. Set `Retry` to `mqtt.NoRetry` to try only once.
+- `Connect` returns at once when the broker refuses the client, for example for a wrong password. It keeps trying after a network error until the context ends.
+- The wait between two attempts grows from a second to a minute. `Retry` takes a function that decides otherwise. With `mqtt.NoRetry` the client tries only once, and a lost connection stops it.
 - `Credentials` takes a function in place of a fixed name and password. The client calls it for every connection, so it can supply a fresh token.
 
 ### Publishing
@@ -165,9 +166,13 @@ client, err := mqtt.New(mqtt.Config{
 | `SessionExpiry` | A lost connection |
 | `SessionExpiry` and `Store` | A lost connection and a restart of the program |
 
+Close the store after the client has stopped.
+
 When the broker loses the session, each message it had not acknowledged fails with `mqtt.ErrSessionLost`. The broker may have received it. The client does not send it again, since that could deliver it twice.
 
-`Disconnect` leaves the session at the broker until it expires. `EndSession` disconnects and removes it.
+`Disconnect` leaves the session at the broker until it expires. `EndSession` disconnects and removes it. `CleanStart` begins with a new session in the place of the stored one.
+
+Without a store, a program that starts again knows nothing about its earlier session, so the client has the broker discard it. Set `AdoptSession` to get the messages that arrived in the meantime. A message at QoS 2 can then arrive twice.
 
 ### Handling Errors
 
@@ -195,7 +200,8 @@ These errors report the rest. Check for them with `errors.Is`.
 
 Some errors have no call to return to. `OnError` receives them:
 
-- A failed attempt to reconnect
+- A failed attempt to connect that another attempt follows
+- An error of the store while there is no connection
 - A message that nobody waits for and that was not delivered
 - A subscription that the broker refused after a reconnect
 - A refusal of a request to subscribe or unsubscribe that arrives after its call has given up

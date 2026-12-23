@@ -14,6 +14,8 @@ import (
 
 // Publication is a message on its way to the broker.
 type Publication struct {
+	// session is the session of the client.
+	session *sharedSession
 	// message is the message in the session.
 	message *session.Message
 }
@@ -53,7 +55,7 @@ func (c *Client) Publish(ctx context.Context, message Message) (Result, error) {
 	case <-publication.Done():
 		outcome = publication.message.Outcome()
 	case <-ctx.Done():
-		outcome = c.session.abandon(publication.message, context.Cause(ctx))
+		outcome = c.session.abandon(publication.message, c.session.lapse(ctx))
 	}
 
 	return newResult(outcome.Properties, outcome.Code), outcome.Err
@@ -81,7 +83,7 @@ func (c *Client) PublishAsync(ctx context.Context, message Message) (*Publicatio
 		return nil, err
 	}
 
-	return &Publication{message: queued}, nil
+	return &Publication{session: c.session, message: queued}, nil
 }
 
 // Done returns a channel that is closed when the outcome is known.
@@ -110,7 +112,7 @@ func (p *Publication) Wait(ctx context.Context) (Result, error) {
 	select {
 	case <-p.Done():
 	default:
-		return Result{}, fmt.Errorf("waiting for the outcome of the message: %w", context.Cause(ctx))
+		return Result{}, fmt.Errorf("waiting for the outcome of the message: %w", p.session.lapse(ctx))
 	}
 
 	outcome := p.message.Outcome()

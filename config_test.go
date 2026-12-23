@@ -108,6 +108,12 @@ func TestConfigRefused(t *testing.T) {
 		{"payload of the will that is not UTF-8", Config{Address: "b", Will: &Will{Topic: "t", Payload: []byte{0xFF}, UTF8: true}}},
 		{"negative size of the queue", Config{Address: "b", MaximumQueueSize: -1}},
 		{"client identifier that is not UTF-8", Config{Address: "b", ClientID: "\xff"}},
+		{"negative session expiry", Config{Address: "b", SessionExpiry: -1}},
+		{"store without a session that lasts", Config{Address: "b", Store: new(memory)}},
+		{"unknown session that does not last", Config{Address: "b", AdoptSession: true}},
+		{"clean start of an unknown session", Config{
+			Address: "b", SessionExpiry: time.Second, CleanStart: true, AdoptSession: true,
+		}},
 	}
 
 	for _, test := range tests {

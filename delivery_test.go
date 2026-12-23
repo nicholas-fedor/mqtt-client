@@ -107,7 +107,7 @@ func TestDeliveryRejectIn311(t *testing.T) {
 
 		_, broker := opened(t, config, accepted311)
 
-		broker.Send(wire.Packet(0x32, wire.Data("t"), wire.U16(1)))
+		broker.Send(message311(0x32, "t", 1, ""))
 
 		delivery := <-deliveries
 		require.ErrorIs(t, delivery.Reject(packet.QuotaExceeded, ""), ErrUnsupported)

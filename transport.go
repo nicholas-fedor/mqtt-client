@@ -63,21 +63,22 @@ const (
 	spareSize = 256 << 10
 )
 
-// newTransport returns the transport of a connection that the broker accepted.
+// newTransport returns the transport of a connection.
 //
 // Parameters:
-//   - stream: the stream of the connection.
-//   - info: the description of the connection.
-//   - terms: what the session has to know about the connection.
+//   - opened: the handshake with which the broker accepted the client.
 //
 // Returns:
 //   - *transport: the transport. The caller has to run it.
-func (c *Client) newTransport(stream *stream, info Connection, terms session.Terms) *transport {
+func (c *Client) newTransport(opened *handshake) *transport {
+	stream := opened.stream
 	life, finish := context.WithCancelCause(context.Background())
 	transport := &transport{
-		life: life, stream: stream, session: c.session, consumer: c.consumer, terms: terms, finish: finish, alarm: nil,
-		challenges: nil, drained: make(chan struct{}), failure: nil, outgoing: nil, farewell: nil, info: info,
-		keepAlive: newKeepAlive(stream.written, info.KeepAlive, c.config.PingTimeout), closeAt: 0, mu: sync.Mutex{},
+		life: life, stream: stream, session: c.session, consumer: c.consumer,
+		terms: opened.info.terms(opened.connect, c.config.OutboundTopicAliases), finish: finish, alarm: nil,
+		challenges: nil, drained: make(chan struct{}), failure: nil, outgoing: nil, farewell: nil, info: opened.info,
+		keepAlive: newKeepAlive(stream.written, opened.info.KeepAlive, c.config.PingTimeout), closeAt: 0,
+		mu: sync.Mutex{},
 	}
 
 	transport.mu.Lock()
@@ -189,7 +190,10 @@ func (t *transport) collect(batch []byte) ([]byte, bool) {
 // Parameters:
 //   - reason: why the connection ends.
 //   - farewell: the bytes of the DISCONNECT packet. Without any, the connection is closed at once.
-func (t *transport) end(reason error, farewell []byte) {
+//
+// Returns:
+//   - bool: true for the first call.
+func (t *transport) end(reason error, farewell []byte) bool {
 	t.mu.Lock()
 
 	first := t.life.Err() == nil
@@ -205,6 +209,8 @@ func (t *transport) end(reason error, farewell []byte) {
 	if first && len(farewell) == 0 {
 		_ = t.stream.conn.Close()
 	}
+
+	return first
 }
 
 // fail ends the connection because of an error.
@@ -246,8 +252,12 @@ func (t *transport) handle(received packet.Packet) error {
 // Parameters:
 //   - code: the reason code for the broker. 3.1.1 has only the one for a normal end. In the place of
 //     another one the connection is closed without a packet, after which the broker publishes the will.
-func (t *transport) leave(code ReasonCode) {
-	t.end(ErrClosed, farewell(t.info.Version, code))
+//   - properties: the properties of the packet, or nil. 3.1.1 has none.
+//
+// Returns:
+//   - bool: false when the end of the connection was decided before.
+func (t *transport) leave(code ReasonCode, properties *packet.Properties) bool {
+	return t.end(ErrClosed, farewell(t.info.Version, code, properties))
 }
 
 // outcome returns how the end went that the application asked for.

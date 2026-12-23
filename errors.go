@@ -48,6 +48,8 @@ var (
 	ErrConnectionLost = errors.New("connection lost")
 	// ErrUnconfirmed reports a message that was sent and not acknowledged. The broker may have it.
 	ErrUnconfirmed = session.ErrUnconfirmed
+	// ErrSessionLost reports a message whose session the broker has lost. It is an [ErrUnconfirmed] too.
+	ErrSessionLost = session.ErrLost
 	// ErrExpired reports a message that expired before it was sent.
 	ErrExpired = session.ErrExpired
 	// ErrDropped reports a received message that nobody handled. Only [Config.OnError] gets it, and not for

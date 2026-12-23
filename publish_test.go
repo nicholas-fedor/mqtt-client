@@ -67,7 +67,7 @@ func TestPublish(t *testing.T) {
 		},
 		{
 			"QoS 0 in 3.1.1",
-			[][]byte{wire.Packet(0x30, wire.Data("t"), []byte("p"))},
+			[][]byte{message311(0x30, "t", 0, "p")},
 			nil,
 			Result{},
 			Message{Topic: "t", Payload: []byte("p")},
@@ -75,7 +75,7 @@ func TestPublish(t *testing.T) {
 		},
 		{
 			"QoS 1 in 3.1.1",
-			[][]byte{wire.Packet(0x33, wire.Data("t"), wire.U16(1), []byte("p"))},
+			[][]byte{message311(0x33, "t", 1, "p")},
 			[][]byte{wire.Packet(0x40, wire.U16(1))},
 			Result{},
 			Message{Topic: "t", Payload: []byte("p"), QoS: AtLeastOnce, Retain: true},
@@ -83,7 +83,7 @@ func TestPublish(t *testing.T) {
 		},
 		{
 			"QoS 2 in 3.1.1",
-			[][]byte{wire.Packet(0x34, wire.Data("t"), wire.U16(1), []byte("p")), wire.Packet(0x62, wire.U16(1))},
+			[][]byte{message311(0x34, "t", 1, "p"), wire.Packet(0x62, wire.U16(1))},
 			[][]byte{wire.Packet(0x50, wire.U16(1)), wire.Packet(0x70, wire.U16(1))},
 			Result{},
 			Message{Topic: "t", Payload: []byte("p"), QoS: ExactlyOnce},
@@ -163,7 +163,7 @@ func TestPublishRefusal(t *testing.T) {
 func TestPublishMistake(t *testing.T) {
 	t.Parallel()
 
-	client := newClient(t, wire.NewNetwork(t), Config{Version: V311})
+	client := clientFor(t, wire.NewNetwork(t), Config{Version: V311})
 
 	_, err := client.Publish(t.Context(), Message{Topic: "t/#"})
 	require.ErrorIs(t, err, packet.ErrMalformed)
@@ -228,7 +228,7 @@ func TestPublishBeforeConnect(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		network := wire.NewNetwork(t)
-		client := newClient(t, network, Config{})
+		client := clientFor(t, network, Config{})
 		payload := []byte("p")
 
 		publication, err := client.PublishAsync(t.Context(), Message{Topic: "a", Payload: payload})
@@ -255,7 +255,7 @@ func TestPublishWithdrawn(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		network := wire.NewNetwork(t)
-		client := newClient(t, network, Config{OnError: func(err error) { t.Errorf("unexpected: %v", err) }})
+		client := clientFor(t, network, Config{OnError: func(err error) { t.Errorf("unexpected: %v", err) }})
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 
 		defer cancel()

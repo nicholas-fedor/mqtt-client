@@ -32,13 +32,22 @@ type Config struct {
 	// ended it.
 	OnDisconnect func(reason error)
 	// OnError is called with each error that no call returns, such as that of a message that nobody waits
-	// for anymore.
+	// for anymore. A failed attempt to connect is one of them when another attempt follows.
 	OnError func(err error)
+	// Retry decides after each failed attempt to connect, and after each lost connection, whether the client
+	// tries again. It gets the number of failures in a row and the last one. It returns the wait before the next
+	// attempt, or false to give up, and has to return at once. The default waits for up to a second, then twice
+	// as long each time, and never longer than a minute. A connection that lasts a minute ends the row.
+	// [NoRetry] never tries again.
+	Retry func(failures int, err error) (time.Duration, bool)
 	// Handler gets the messages of the broker. A [Router] picks a function by topic filter. A client that only
 	// publishes needs none.
 	Handler Handler
 	// Authenticator carries out an enhanced authentication. Only 5.0 has it.
 	Authenticator Authenticator
+	// Store keeps the session when the program ends. It needs a SessionExpiry. The application closes the store
+	// after the client has stopped.
+	Store Store
 	// TLS turns on TLS. An empty configuration checks the certificate of the broker against the
 	// certificate authorities of the system.
 	TLS *tls.Config
@@ -47,7 +56,8 @@ type Config struct {
 	// Address is the host of the broker, with or without a port. The default port is 1883, or 8883 with
 	// TLS. It can be empty when Dial knows where to connect to.
 	Address string
-	// ClientID identifies the client and its session. Without one the broker or the client chooses it.
+	// ClientID identifies the client and its session. Without one it is that of the session in the Store. When there
+	// is none, the client chooses it, or the broker does for a session that ends with the connection.
 	ClientID string
 	// Username is the user name, or empty for none.
 	Username string
@@ -63,6 +73,10 @@ type Config struct {
 	// PingTimeout is how long the client waits for a broker that does not react before it gives up the
 	// connection. The default is 10 seconds.
 	PingTimeout time.Duration
+	// SessionExpiry is how long the broker keeps the session after a connection. It is sent in whole seconds,
+	// rounded up, and [Forever] sets no limit. The default is 0, and the session then ends with the connection.
+	// A 3.1.1 broker keeps the session for as long as it wants to.
+	SessionExpiry time.Duration
 	// MaximumQueueSize limits the memory of the messages that wait to be sent, in bytes. While the queue is
 	// full, a call that publishes waits for room. The same limit holds for the messages that wait for the
 	// handler. Above it, those at QoS 0 are dropped. The default is 64 MiB.
@@ -85,6 +99,13 @@ type Config struct {
 	// ManualAck leaves the acknowledgement of each message to the application, which calls [Delivery.Ack].
 	// Otherwise the client acknowledges a message when the handler returns.
 	ManualAck bool
+	// CleanStart begins with a new session in the place of the one in the Store. Without a ClientID the client
+	// identifier stays the same, so that the broker discards the old session too.
+	CleanStart bool
+	// AdoptSession goes on with a session at the broker that the client has no record of, such as that of an
+	// earlier program without a Store. A message at QoS 2 can then arrive twice. Otherwise the broker has to
+	// discard such a session.
+	AdoptSession bool
 	// RequestResponseInformation asks the broker for a [Connection.ResponseInformation]. Only 5.0 has
 	// it.
 	RequestResponseInformation bool
@@ -104,6 +125,9 @@ type Credentials struct {
 // NoKeepAlive is the [Config.KeepAlive] that turns the keep alive off. The client then does not notice
 // when a connection dies in silence.
 const NoKeepAlive time.Duration = -1
+
+// Forever is the [Config.SessionExpiry] of a session that does not expire.
+const Forever = math.MaxUint32 * time.Second
 
 // The defaults of the configuration.
 const (
@@ -145,9 +169,11 @@ func (c *Config) checkOptions() error {
 		return fmt.Errorf("%w: authentication method without a name", ErrConfig)
 	case c.MaximumQueueSize < 0:
 		return fmt.Errorf("%w: negative size of the queue", ErrConfig)
-	case c.Will == nil:
-		return nil
 	default:
+	}
+
+	if c.Will == nil {
+		return nil
 	}
 
 	err := c.Will.check()
@@ -156,6 +182,23 @@ func (c *Config) checkOptions() error {
 	}
 
 	return nil
+}
+
+// checkSession checks the options for the session.
+//
+// Returns:
+//   - error: an [ErrConfig] that says what is wrong, or nil.
+func (c *Config) checkSession() error {
+	switch {
+	case c.SessionExpiry < 0:
+		return fmt.Errorf("%w: negative session expiry", ErrConfig)
+	case c.SessionExpiry == 0 && (c.Store != nil || c.AdoptSession):
+		return fmt.Errorf("%w: Store or AdoptSession without SessionExpiry", ErrConfig)
+	case c.CleanStart && c.AdoptSession:
+		return fmt.Errorf("%w: both CleanStart and AdoptSession", ErrConfig)
+	default:
+		return nil
+	}
 }
 
 // defaultPort returns the port of an address that has none.
@@ -185,9 +228,18 @@ func (c *Config) prepare() error {
 		return err
 	}
 
+	err = c.checkSession()
+	if err != nil {
+		return err
+	}
+
 	err = c.checkOptions()
 	if err != nil {
 		return err
+	}
+
+	if c.Retry == nil {
+		c.Retry = backoff
 	}
 
 	c.MaximumQueueSize = cmp.Or(c.MaximumQueueSize, defaultQueueSize)

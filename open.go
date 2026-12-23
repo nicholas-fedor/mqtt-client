@@ -12,33 +12,148 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
+// opener opens the connections of a client. Only the one that is busy with the client uses it.
+type opener struct {
+	// config is the configuration with its defaults.
+	config *Config
+	// exchanger runs the enhanced authentications, or is nil. Any goroutine can use it.
+	exchanger *exchanger
+	// session gets the reason why there is no connection, and tells what can be resumed.
+	session *sharedSession
+	// report takes an error that no call returns. It must not wait.
+	report func(failure error)
+	// clientID is the client identifier, or empty while nobody has chosen one.
+	clientID string
+	// failures counts the failures in a row to connect or to stay connected.
+	failures int
+	// version is the version of the last connection, or 0.
+	version Version
+}
+
+// errUnknownSession reports a session at the broker that the client knows nothing about.
+var errUnknownSession = errors.New("broker resumed a session that the client does not know")
+
+// newOpener returns the opener of a client that has not been connected yet.
+//
+// Parameters:
+//   - config: the configuration with its defaults.
+//   - session: the session of the client.
+//   - report: takes an error that no call returns. It must not wait.
+//
+// Returns:
+//   - *opener: the opener.
+func newOpener(config *Config, session *sharedSession, report func(failure error)) *opener {
+	opener := &opener{
+		config: config, exchanger: nil, session: session, report: report, clientID: config.ClientID, failures: 0,
+		version: 0,
+	}
+
+	if config.Authenticator != nil {
+		opener.exchanger = &exchanger{authenticator: config.Authenticator, turn: newTurn()}
+	}
+
+	return opener
+}
+
+// canResume reports whether the client can go on with a session of the broker.
+//
+// Returns:
+//   - bool: true when the client has state for the session, or does without it.
+func (o *opener) canResume() bool {
+	return o.config.AdoptSession || o.session.resumable()
+}
+
+// discard has the broker discard the session, if the client can have one. It opens a connection for that.
+//
+// Parameters:
+//   - ctx: bounds the call.
+//
+// Returns:
+//   - error: the reason why there was no such connection, or nil.
+func (o *opener) discard(ctx context.Context) error {
+	if o.config.SessionExpiry == 0 || o.clientID == "" {
+		return nil
+	}
+
+	visit, err := o.visitor().reach(ctx)
+	if err != nil {
+		return err
+	}
+
+	visit.leave()
+
+	return nil
+}
+
 // establish opens a connection in the time that the configuration allows.
 //
 // Parameters:
-//   - ctx: bounds the attempt too.
+//   - ctx: bounds the attempt too. It also ends with the client.
 //
 // Returns:
-//   - *transport: the connection. The caller has to run it.
+//   - *handshake: the connection, which the broker has accepted.
 //   - error: the reason why there is no connection, or nil. After the end of the context it wraps the
 //     cause of that end too.
-func (c *Client) establish(ctx context.Context) (*transport, error) {
-	ctx, release := within(ctx, c.life)
-	defer release()
-
-	timeout := c.config.ConnectTimeout
+func (o *opener) establish(ctx context.Context) (*handshake, error) {
+	timeout := o.config.ConnectTimeout
 
 	ctx, stop := context.WithTimeoutCause(
 		ctx, timeout, fmt.Errorf("no connection after %s: %w", timeout, os.ErrDeadlineExceeded),
 	)
 	defer stop()
 
-	transport, err := c.negotiate(ctx)
+	opened, err := o.negotiate(ctx)
 	if err == nil {
-		return transport, nil
+		o.clientID = opened.info.ClientID
+		o.version = opened.info.Version
+
+		return opened, nil
 	}
 
 	if ctx.Err() != nil {
 		err = fmt.Errorf("%w: %w", context.Cause(ctx), err)
+	}
+
+	o.session.fail(err)
+
+	return nil, err
+}
+
+// greet opens a network connection and carries out the handshake.
+//
+// Parameters:
+//   - ctx: bounds the attempt.
+//   - connect: the CONNECT packet.
+//
+// Returns:
+//   - *handshake: the connection, which the broker has accepted.
+//   - error: the reason why there is no connection, or nil.
+func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*handshake, error) {
+	request, err := packet.Append(nil, connect.Version, connect)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The error names the packet.
+	}
+
+	conn, err := o.config.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	opening := &handshake{
+		stream: newStream(conn, connect.Version, o.config.MaximumPacketSize), exchanger: o.exchanger, connect: connect,
+		info:    Connection{}, //nolint:exhaustruct // The broker has not answered yet.
+		writing: newTurn(), requested: false, ended: false,
+	}
+
+	err = opening.run(ctx, request)
+	if err == nil {
+		return opening, nil
+	}
+
+	_, refused := errors.AsType[*ReasonError](err)
+	if opening.requested && !refused {
+		// The broker can have accepted the client and made a new session, which it resumes the next time.
+		o.session.doubt()
 	}
 
 	return nil, err
@@ -50,20 +165,20 @@ func (c *Client) establish(ctx context.Context) (*transport, error) {
 //   - ctx: bounds the attempt.
 //
 // Returns:
-//   - *transport: the connection.
+//   - *handshake: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (c *Client) negotiate(ctx context.Context) (*transport, error) {
-	credentials, err := c.config.Credentials(ctx)
+func (o *opener) negotiate(ctx context.Context) (*handshake, error) {
+	credentials, err := o.config.Credentials(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("credentials: %w", err)
 	}
 
 	var refusal *ReasonError
 
-	for _, version := range c.config.versions(c.version) {
-		transport, err := c.open(ctx, version, credentials)
+	for _, version := range o.config.versions(o.version) {
+		opened, err := o.open(ctx, version, credentials)
 		if err == nil {
-			return transport, nil
+			return opened, nil
 		}
 
 		if refusal != nil && errors.Is(err, ErrUnsupported) {
@@ -84,51 +199,96 @@ func (c *Client) negotiate(ctx context.Context) (*transport, error) {
 
 // open opens a connection with one version.
 //
+// The broker can resume a session that the client knows nothing about. The client then has the broker discard it,
+// and connects again.
+//
 // Parameters:
 //   - ctx: bounds the attempt.
 //   - version: the version.
 //   - credentials: the user name and the password.
 //
 // Returns:
-//   - *transport: the connection.
+//   - *handshake: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (c *Client) open(ctx context.Context, version Version, credentials Credentials) (*transport, error) {
-	connect := c.config.connect(version, c.clientID, credentials)
-
-	if c.exchanger != nil && version == V5 {
-		err := c.exchanger.begin(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer c.exchanger.end()
-
-		connect.Properties.AuthenticationData, err = c.exchanger.start(ctx)
-		if err != nil {
-			return nil, err
-		}
+func (o *opener) open(ctx context.Context, version Version, credentials Credentials) (*handshake, error) {
+	if o.clientID == "" && (version == V311 || o.config.SessionExpiry > 0) {
+		// 3.1.1 does not tell the client what the broker chose. A session that is to last needs a client identifier
+		// that the client knows even when the answer of the broker gets lost. Nobody could end that session otherwise.
+		o.clientID = newClientID()
 	}
 
-	request, err := packet.Append(nil, version, connect)
+	opened, err := o.shake(ctx, version, credentials)
+	if err == nil {
+		return opened, nil
+	}
+
+	if !errors.Is(err, errUnknownSession) {
+		return nil, err
+	}
+
+	visit, err := o.visitor().shake(ctx, version, credentials)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // The error names the packet.
+		return nil, fmt.Errorf("discarding an unknown session: %w", err)
 	}
 
-	conn, err := c.config.dial(ctx)
+	visit.leave()
+
+	return o.shake(ctx, version, credentials)
+}
+
+// shake opens a connection with a session that the client can go on with.
+//
+// Parameters:
+//   - ctx: bounds the attempt.
+//   - version: the version.
+//   - credentials: the user name and the password.
+//
+// Returns:
+//   - *handshake: the connection.
+//   - error: the reason why there is no connection, or nil.
+func (o *opener) shake(ctx context.Context, version Version, credentials Credentials) (*handshake, error) {
+	connect := o.config.connect(version, o.clientID, credentials)
+
+	if o.exchanger != nil && version == V5 {
+		err := o.exchanger.begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer o.exchanger.end()
+
+		connect.Properties.AuthenticationData, err = o.exchanger.start(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	opened, err := o.greet(ctx, connect)
 	if err != nil {
 		return nil, err
 	}
 
-	stream := newStream(conn, version, c.config.MaximumPacketSize)
-	opening := &handshake{
-		stream: stream, exchanger: c.exchanger, connect: connect, writing: newTurn(), requested: false, ended: false,
+	if opened.info.SessionPresent && !o.canResume() {
+		opened.leave()
+
+		return nil, errUnknownSession
 	}
 
-	answer, err := opening.run(ctx, request)
-	if err != nil {
-		return nil, err
+	return opened, nil
+}
+
+// visitor returns an opener for a connection that has the broker discard the session. The connection has done that
+// as soon as it is open.
+//
+// Returns:
+//   - *opener: the opener. Its connections make a clean start and have no will.
+func (o *opener) visitor() *opener {
+	config := *o.config
+
+	config.SessionExpiry = 0
+	config.Will = nil
+
+	return &opener{
+		config: &config, exchanger: o.exchanger, session: o.session, report: o.report, clientID: o.clientID,
+		failures: 0, version: o.version,
 	}
-
-	info := newConnection(connect, answer)
-
-	return c.newTransport(stream, info, info.terms(connect, c.config.OutboundTopicAliases)), nil
 }

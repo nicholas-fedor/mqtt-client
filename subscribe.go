@@ -110,7 +110,7 @@ func (c *Client) request(ctx context.Context, add func() []*session.Request) ([]
 			results, err := newResults(known)
 			if len(known) < len(requests) {
 				results = nil
-				err = errors.Join(fmt.Errorf("waiting for the answer of the broker: %w", context.Cause(ctx)), err)
+				err = errors.Join(fmt.Errorf("waiting for the answer of the broker: %w", c.session.lapse(ctx)), err)
 			}
 
 			return results, err

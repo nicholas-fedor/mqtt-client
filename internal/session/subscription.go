@@ -17,6 +17,8 @@ type subscription struct {
 	subscribe *packet.Subscribe
 	// confirmed reports that the broker has it. Otherwise each connection starts with a renewal.
 	confirmed bool
+	// doubted reports that the broker had confirmed it, and can have lost it since then.
+	doubted bool
 }
 
 // answered ends a request with the answer of the broker, and notes what it says about the subscriptions.
@@ -92,6 +94,15 @@ func (r *requests) fail(request *Request, reason error) {
 	request.finish(Answer{Err: reason, Properties: nil, Codes: nil})
 }
 
+// doubt notes that the broker can have lost the subscriptions without a word.
+func (r *requests) doubt() {
+	for filter, kept := range r.subscriptions {
+		if kept.confirmed {
+			r.keep(filter, subscription{subscribe: kept.subscribe, confirmed: false, doubted: true})
+		}
+	}
+}
+
 // forget removes a subscription.
 //
 // Parameters:
@@ -132,7 +143,7 @@ func (r *requests) settle(request *Request, index int, refusal error) {
 	case request.subscribe == nil:
 		r.forget(filters[index])
 	default:
-		r.keep(filters[index], subscription{subscribe: request.single(index), confirmed: true})
+		r.keep(filters[index], subscription{subscribe: request.single(index), confirmed: true, doubted: false})
 	}
 }
 

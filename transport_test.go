@@ -100,7 +100,7 @@ func TestTransportKeepsTheFirstReason(t *testing.T) {
 
 		transport.fail(errStub)
 		transport.fail(errSilent)
-		transport.leave(packet.NormalDisconnection)
+		transport.leave(packet.NormalDisconnection, nil)
 		broker.ExpectClose()
 		<-client.Done()
 		require.ErrorIs(t, client.Err(), errStub)
@@ -161,7 +161,7 @@ func TestTransportKeepsTheFarewell(t *testing.T) {
 		next func(client *Client, broker *wire.Broker)
 	}{
 		{"broker breaks the protocol", func(_ *Client, broker *wire.Broker) { broker.Send(pingReq) }},
-		{"DisconnectWithWill", func(client *Client, _ *wire.Broker) { client.transport.leave(packet.DisconnectWithWill) }},
+		{"DisconnectWithWill", func(client *Client, _ *wire.Broker) { client.transport.leave(packet.DisconnectWithWill, nil) }},
 	}
 
 	for _, test := range tests {

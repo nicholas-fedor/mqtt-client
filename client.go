@@ -4,6 +4,7 @@
 package mqtt
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -19,33 +20,31 @@ type Client struct {
 	life context.Context //nolint:containedctx // It stands for the client, not for a call.
 	// finish ends life.
 	finish context.CancelCauseFunc
-	// stopped ends when the client has stopped, which is after the end of the connection. It has the cause of
-	// life.
+	// stopped ends when the client is closed, nobody is busy with it and no call of EndSession is under way. It has
+	// the cause of life.
 	stopped context.Context //nolint:containedctx // It stands for the client, not for a call.
 	// settle ends stopped.
 	settle context.CancelCauseFunc
 	// config is the configuration with its defaults.
 	config *Config
-	// exchanger runs the enhanced authentications, or is nil.
-	exchanger *exchanger
+	// opener opens the connections.
+	opener *opener
 	// session holds what the client and the broker exchange.
 	session *sharedSession
 	// consumer passes the messages of the broker to the handler.
 	consumer *consumer
 	// transport is the open connection, or nil.
 	transport *transport
-	// connecting is the turn of the call of Connect that opens the connection. It guards clientID and
-	// version.
-	connecting turn
+	// changed tells the calls that wait that a connection has begun or ended, or that nobody is busy.
+	changed *sync.Cond
 	// hooks calls the functions of the application.
 	hooks *sequence[func()]
-	// clientID is the client identifier, or empty while nobody has chosen one.
-	clientID string
-	// mu guards transport and busy, and the end of life.
+	// ending counts the calls of EndSession that are under way.
+	ending int
+	// mu guards transport, ending and busy, and the end of life and stopped.
 	mu sync.Mutex
-	// version is the version of the last connection, or 0.
-	version Version
-	// busy reports that there is a connection or an attempt to open one.
+	// busy reports that someone works on a connection. That is a call of Connect at first, then the goroutine that
+	// runs the connections, and in the end a call of EndSession.
 	busy bool
 }
 
@@ -57,8 +56,8 @@ type Client struct {
 //
 // Returns:
 //   - *Client: the client.
-//   - error: an [ErrConfig] that says what is wrong, or nil.
-func New(config Config) (*Client, error) {
+//   - error: an [ErrConfig] that says what is wrong, an error of the store, or nil.
+func New(config Config) (*Client, error) { //nolint:gocritic // The client keeps a copy anyway.
 	config.Password = slices.Clone(config.Password)
 	config.UserProperties = slices.Clone(config.UserProperties)
 
@@ -75,25 +74,34 @@ func New(config Config) (*Client, error) {
 	life, finish := context.WithCancelCause(context.Background())
 	stopped, settle := context.WithCancelCause(context.Background())
 	client := &Client{
-		life: life, finish: finish, stopped: stopped, settle: settle, config: &config, exchanger: nil, session: nil,
-		consumer: nil, transport: nil, connecting: newTurn(), clientID: config.ClientID,
-		hooks: newSequence(func(call func()) { call() }), mu: sync.Mutex{}, version: 0, busy: false,
+		life: life, finish: finish, stopped: stopped, settle: settle, config: &config, opener: nil, session: nil,
+		consumer: nil, transport: nil, changed: nil, hooks: newSequence(func(call func()) { call() }), ending: 0,
+		mu: sync.Mutex{}, busy: false,
 	}
 
-	client.session = newSharedSession(config.MaximumQueueSize, client.report)
+	client.changed = sync.NewCond(&client.mu)
+	client.session = newSharedSession(&config, client.report)
 	client.consumer = newConsumer(life, stopped, &config, client.session, client.report)
+	client.opener = newOpener(&config, client.session, client.report)
 
-	if config.Authenticator != nil {
-		client.exchanger = &exchanger{authenticator: config.Authenticator, turn: newTurn()}
+	stored, err := client.session.load(&config)
+	if err != nil {
+		return nil, err
 	}
+
+	client.opener.clientID = cmp.Or(config.ClientID, stored)
 
 	return client, nil
 }
 
-// Connect opens the connection.
+// Connect opens the first connection. From then on the client connects again on its own.
 //
-// After an error nothing keeps running, and Connect can be called again. On a client that is connected
-// it has no effect.
+// After an error of the network, or when the broker is too busy, the call tries again until its context ends.
+// [Config.Retry] can end that earlier. Another refusal by the broker ends the call at once. After an error
+// nothing keeps running, and Connect can be called again.
+//
+// On a client that has lost its connection the call waits for the next one. While there is a connection it has
+// no effect.
 //
 // Parameters:
 //   - ctx: bounds the call. The connection outlives it. When it ends during an attempt, the call can take
@@ -102,30 +110,24 @@ func New(config Config) (*Client, error) {
 // Returns:
 //   - error: a [*ReasonError] when the broker refuses the client, another error, or nil.
 func (c *Client) Connect(ctx context.Context) error {
-	err := c.connecting.take(ctx)
-	if err != nil {
-		return fmt.Errorf("waiting for another call of Connect: %w", err)
-	}
-	defer c.connecting.pass()
+	ctx, release := within(ctx, c.life)
+	defer release()
 
-	_, err = c.current()
-	if err == nil {
-		return nil
-	}
-
-	err = c.begin()
-	if err != nil {
+	first, err := c.claim(ctx)
+	if err != nil || !first {
 		return err
 	}
 
-	transport, err := c.establish(ctx)
+	opened, err := c.opener.reach(ctx)
 	if err != nil {
 		c.rest()
 
 		return err
 	}
 
-	return c.start(transport)
+	go c.run(c.use(opened))
+
+	return context.Cause(c.life) //nolint:contextcheck // It has a cause when the client was closed meanwhile.
 }
 
 // Connection describes the open connection.
@@ -140,31 +142,6 @@ func (c *Client) Connection() (Connection, bool) {
 	}
 
 	return transport.info, true
-}
-
-// Disconnect ends the connection and stops the client for good. The broker does not publish the will.
-//
-// Parameters:
-//   - ctx: when it ends, the connection is closed without another word.
-//
-// Returns:
-//   - error: the reason why the broker did not get the DISCONNECT packet, or nil. It is also nil when
-//     there is no connection.
-func (c *Client) Disconnect(ctx context.Context) error {
-	return c.end(ctx, packet.NormalDisconnection)
-}
-
-// DisconnectWithWill is [Client.Disconnect], except that the broker publishes the will of the open
-// connection.
-//
-// Parameters:
-//   - ctx: when it ends, the connection is closed without another word.
-//
-// Returns:
-//   - error: the reason why the broker did not get the DISCONNECT packet, or nil. 3.1.1 has no packet for
-//     this, so the client closes the connection, which has the same effect.
-func (c *Client) DisconnectWithWill(ctx context.Context) error {
-	return c.end(ctx, packet.DisconnectWithWill)
 }
 
 // Done returns a channel that is closed when the client has stopped. A hook can still be running.
@@ -189,49 +166,75 @@ func (c *Client) Err() error {
 	return reason
 }
 
-// awaitRest waits until neither a connection nor an attempt to open one is left.
+// await waits until a try succeeds.
 //
 // Parameters:
 //   - ctx: bounds the wait.
+//   - try: reports success. It runs with mu held, at first and then after each change.
 //
 // Returns:
 //   - error: the cause of the end of the context, or nil.
-func (c *Client) awaitRest(ctx context.Context) error {
-	select {
-	case <-c.stopped.Done():
-	case <-ctx.Done():
-	}
+func (c *Client) await(ctx context.Context, try func() bool) error {
+	stop := context.AfterFunc(ctx, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
 
-	// The context can be that of a handler, which ends together with the client.
-	select {
-	case <-c.stopped.Done():
-		return nil
-	default:
-		return fmt.Errorf("waiting for the end of the connection: %w", context.Cause(ctx))
-	}
-}
+		c.changed.Broadcast()
+	})
+	defer stop()
 
-// begin notes the start of an attempt to connect.
-//
-// Returns:
-//   - error: an [ErrClosed] when the client is closed or about to stop, or nil. The client is then busy
-//     until it rests.
-func (c *Client) begin() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.life.Err() != nil {
-		return context.Cause(c.life)
-	}
+	for !try() {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 
-	if c.transport != nil {
-		// The connection has ended, and the client stops as soon as it is closed.
-		return fmt.Errorf("%w: %w", ErrClosed, context.Cause(c.transport.life))
+		c.changed.Wait()
 	}
-
-	c.busy = true
 
 	return nil
+}
+
+// claim waits until there is a connection, or until the caller has to open the first one.
+//
+// Parameters:
+//   - ctx: bounds the wait. It also ends with the client.
+//
+// Returns:
+//   - bool: true when the caller has to open it. The caller is then busy with the client until it rests.
+//   - error: an [ErrClosed], the cause of the end of the context with the reason why there is no connection, or nil.
+func (c *Client) claim(ctx context.Context) (bool, error) {
+	var first bool
+
+	err := c.await(ctx, func() bool {
+		if c.life.Err() != nil {
+			return true
+		}
+
+		first = c.occupy()
+
+		return first || c.transport != nil && c.transport.life.Err() == nil
+	})
+
+	switch {
+	case first:
+		return true, nil
+	case c.life.Err() != nil:
+		return false, context.Cause(c.life) //nolint:contextcheck // It has the reason why the client has stopped.
+	case err != nil:
+		return false, fmt.Errorf("waiting for a connection: %w", c.session.lapse(ctx))
+	default:
+		return false, nil
+	}
+}
+
+// conclude notes that the client has stopped, once it has. The caller holds mu.
+func (c *Client) conclude() {
+	if c.life.Err() != nil && !c.busy && c.ending == 0 {
+		c.settle(context.Cause(c.life))
+	}
 }
 
 // current returns the open connection.
@@ -255,35 +258,39 @@ func (c *Client) current() (*transport, error) {
 	}
 }
 
-// end stops the client and waits until it has stopped.
+// lose notes the end of a connection.
 //
 // Parameters:
-//   - ctx: when it ends, the connection is closed at once.
-//   - code: the reason code for the broker.
+//   - reason: why it ended.
+func (c *Client) lose(reason error) {
+	if isPlainClose(reason) {
+		reason = nil
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.transport = nil
+
+	c.changed.Broadcast()
+
+	if c.config.OnDisconnect != nil {
+		c.hooks.add(func() { c.config.OnDisconnect(reason) })
+	}
+}
+
+// occupy makes the caller busy with the client, unless someone is already. The caller holds mu.
 //
 // Returns:
-//   - error: the reason why the broker did not get the DISCONNECT packet, or nil.
-func (c *Client) end(ctx context.Context, code ReasonCode) error {
-	transport := c.stop(ErrClosed)
-	if transport == nil {
-		return c.awaitRest(ctx)
+//   - bool: true when it does. The caller then has to rest in the end.
+func (c *Client) occupy() bool {
+	if c.busy {
+		return false
 	}
 
-	transport.leave(code)
+	c.busy = true
 
-	err := c.awaitRest(ctx)
-	if err != nil {
-		_ = transport.stream.conn.Close()
-
-		<-c.stopped.Done()
-	}
-
-	failure := transport.outcome()
-	if err != nil && failure != nil {
-		return fmt.Errorf("%w: %w", err, failure)
-	}
-
-	return failure
+	return true
 }
 
 // report passes an error that no call returns to the application.
@@ -296,91 +303,41 @@ func (c *Client) report(failure error) {
 	}
 }
 
-// rest notes the end of a connection or of an attempt to open one.
+// rest notes that the one that was busy with the client is done.
 func (c *Client) rest() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.busy = false
-	c.transport = nil
 
-	if c.life.Err() != nil {
-		c.settle(context.Cause(c.life))
-	}
+	c.changed.Broadcast()
+	c.conclude()
 }
 
-// run runs the connection to its end and then stops the client.
+// use puts a connection to use. When the client was closed in the meantime, the connection ends in good order.
 //
 // Parameters:
-//   - transport: the connection.
-func (c *Client) run(transport *transport) {
-	reason := transport.run()
-
-	if isPlainClose(reason) {
-		reason = nil
-	} else {
-		c.stop(fmt.Errorf("%w: %w", ErrClosed, reason))
-	}
-
-	if c.config.OnDisconnect != nil {
-		c.hooks.add(func() { c.config.OnDisconnect(reason) })
-	}
-
-	c.rest()
-}
-
-// start puts a connection to use.
-//
-// Parameters:
-//   - transport: the connection.
+//   - opened: the connection, which the broker has accepted.
 //
 // Returns:
-//   - error: an [ErrClosed] when the client was closed in the meantime, or nil.
-func (c *Client) start(transport *transport) error {
-	c.version = transport.info.Version
-	c.clientID = transport.info.ClientID
+//   - *transport: the transport of the connection. The caller has to run it.
+func (c *Client) use(opened *handshake) *transport {
+	transport := c.newTransport(opened)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.transport = transport
 
+	c.changed.Broadcast()
+
 	if c.config.OnConnect != nil {
-		info := transport.info
-
-		c.hooks.add(func() { c.config.OnConnect(info) })
+		c.hooks.add(func() { c.config.OnConnect(transport.info) })
 	}
-
-	go c.run(transport)
 
 	if c.life.Err() != nil {
-		transport.leave(packet.NormalDisconnection)
-
-		return context.Cause(c.life)
+		transport.leave(packet.NormalDisconnection, nil)
 	}
 
-	return nil
-}
-
-// stop closes the client, which ends every call that waits. Only the first call has an effect.
-//
-// Parameters:
-//   - reason: an [ErrClosed], which wraps the reason if there is one.
-//
-// Returns:
-//   - *transport: the connection to end, or nil.
-func (c *Client) stop(reason error) *transport {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.life.Err() == nil {
-		c.finish(reason)
-		c.session.close(reason)
-
-		if !c.busy {
-			c.settle(reason)
-		}
-	}
-
-	return c.transport
+	return transport
 }

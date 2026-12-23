@@ -27,6 +27,8 @@ type Request struct {
 	// renewal reports that the session itself makes the request, for a subscription that the broker has
 	// lost.
 	renewal bool
+	// ifNew reports that the broker is to send the retained messages only if it does not have the subscription.
+	ifNew bool
 }
 
 // Answer is the answer of the broker to a request.
@@ -90,6 +92,11 @@ func (r *Request) packet() packet.Packet { //nolint:ireturn // It is one of two 
 
 		subscribe.PacketID = r.id
 
+		if r.ifNew && subscribe.Subscriptions[0].RetainHandling == packet.SendRetained {
+			subscribe.Subscriptions = slices.Clone(subscribe.Subscriptions)
+			subscribe.Subscriptions[0].RetainHandling = packet.SendRetainedIfNew
+		}
+
 		return &subscribe
 	}
 
@@ -122,6 +129,7 @@ func (r *requests) add(subscribe *packet.Subscribe, unsubscribe *packet.Unsubscr
 	request := &Request{
 		subscribe: subscribe, unsubscribe: unsubscribe, done: make(chan struct{}),
 		answer: Answer{Err: nil, Properties: nil, Codes: nil}, id: 0, abandoned: false, renewal: false,
+		ifNew: false,
 	}
 
 	r.waiting = append(r.waiting, request)
@@ -129,8 +137,8 @@ func (r *requests) add(subscribe *packet.Subscribe, unsubscribe *packet.Unsubscr
 	return request
 }
 
-// begin starts a connection. The subscriptions that the broker does not have are renewed before anything
-// else.
+// begin starts a connection. The subscriptions that the broker does not have, or may not have, are renewed before
+// anything else.
 func (r *requests) begin() {
 	waiting := r.waiting
 
@@ -139,14 +147,22 @@ func (r *requests) begin() {
 	for _, filter := range slices.Sorted(maps.Keys(r.subscriptions)) {
 		kept := r.subscriptions[filter]
 
-		if !r.link.terms.Present {
+		// The retained messages of a subscription that the broker still has have arrived. This holds only for one
+		// connection, because the next ones can be lost with it. 3.1.1 has no way to say so.
+		ifNew := kept.doubted && r.link.terms.Present && r.link.terms.Version == packet.V5
+
+		if !r.link.terms.Present || kept.doubted {
 			// A client that restarts before the broker answers has to ask again.
 			kept.confirmed = false
+			kept.doubted = false
 			r.keep(filter, kept)
 		}
 
 		if !kept.confirmed {
-			r.add(kept.subscribe, nil).renewal = true
+			renewal := r.add(kept.subscribe, nil)
+
+			renewal.renewal = true
+			renewal.ifNew = ifNew
 		}
 	}
 

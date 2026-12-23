@@ -28,7 +28,7 @@ func newClientID() string {
 //
 // Parameters:
 //   - version: the version of the connection.
-//   - clientID: the client identifier. An empty one lets the broker choose, or the client on 3.1.1.
+//   - clientID: the client identifier. An empty one lets the broker choose.
 //   - credentials: the user name and the password.
 //
 // Returns:
@@ -48,16 +48,22 @@ func (c *Config) connect(version Version, clientID string, credentials Credentia
 		properties.ReceiveMaximum = c.ReceiveMaximum
 		properties.TopicAliasMaximum = c.InboundTopicAliases
 
+		if c.SessionExpiry > 0 {
+			properties.SessionExpiryInterval = new(packet.Seconds(c.SessionExpiry))
+		}
+
 		if c.OmitProblemInformation {
 			properties.RequestProblemInformation = new(false)
 		}
-	} else if clientID == "" {
-		clientID = newClientID()
 	}
+
+	// A new session that is to last does not begin with a clean start. In 3.1.1 such a session ends with the
+	// connection, and in 5.0 a broker can lose it when it restarts.
+	clean := c.SessionExpiry == 0
 
 	connect := &packet.Connect{
 		Will: nil, Properties: properties, ClientID: clientID, Username: nil, Password: credentials.Password,
-		KeepAlive: uint16(packet.Seconds(c.KeepAlive)), Version: version, CleanStart: true, //nolint:gosec // It fits.
+		KeepAlive: uint16(packet.Seconds(c.KeepAlive)), Version: version, CleanStart: clean, //nolint:gosec // It fits.
 	}
 
 	if c.Will != nil {

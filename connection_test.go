@@ -27,6 +27,10 @@ func TestNewConnection(t *testing.T) {
 	unlimited311.Version = V311
 	unlimited311.SubscriptionIdentifiers = false
 	unlimited311.SessionPresent = true
+	unlimited311.SessionExpiry = Forever
+
+	asked := unlimited
+	asked.SessionExpiry = 5 * time.Second
 
 	user := []UserProperty{{Key: "k", Value: "v"}}
 
@@ -35,7 +39,7 @@ func TestNewConnection(t *testing.T) {
 		answer *packet.ConnAck
 		want   Connection
 	}{
-		{"5.0 without properties", &packet.ConnAck{}, unlimited},
+		{"5.0 without properties", &packet.ConnAck{}, asked},
 		{"3.1.1", &packet.ConnAck{SessionPresent: true}, unlimited311},
 		{
 			"5.0 with every property", &packet.ConnAck{Properties: &packet.Properties{
@@ -43,7 +47,7 @@ func TestNewConnection(t *testing.T) {
 				UserProperties: user, ServerKeepAlive: new(uint16(0)), MaximumPacketSize: 1, ReceiveMaximum: 2,
 				TopicAliasMaximum: 3, MaximumQoS: new(AtMostOnce), RetainAvailable: new(false),
 				WildcardSubscriptionAvailable: new(false), SubscriptionIdentifiersAvailable: new(false),
-				SharedSubscriptionAvailable: new(false),
+				SharedSubscriptionAvailable: new(false), SessionExpiryInterval: new(uint32(0)),
 			}}, Connection{
 				ClientID: "chosen", Reason: "hello", ResponseInformation: "base", ServerReference: "other",
 				UserProperties: user, MaximumPacketSize: 1, ReceiveMaximum: 2, TopicAliasMaximum: 3, Version: V5,
@@ -55,7 +59,12 @@ func TestNewConnection(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			connect := &packet.Connect{ClientID: "c", KeepAlive: 60, Version: test.want.Version}
+			connect := &packet.Connect{
+				ClientID: "c", KeepAlive: 60, Version: test.want.Version, Properties: new(packet.Properties),
+			}
+			if connect.Version == V5 {
+				connect.Properties.SessionExpiryInterval = new(uint32(5))
+			}
 			assert.Equal(t, test.want, newConnection(connect, test.answer))
 		})
 	}
@@ -67,7 +76,7 @@ func TestConnectionTerms(t *testing.T) {
 
 	limited := Connection{
 		ClientID: "c", MaximumPacketSize: 1, ReceiveMaximum: 2, TopicAliasMaximum: 3, MaximumQoS: AtLeastOnce, Version: V5,
-		SessionPresent: true,
+		SessionPresent: true, SessionExpiry: time.Second,
 	}
 
 	connect := &packet.Connect{Properties: &packet.Properties{ReceiveMaximum: 5, TopicAliasMaximum: 6}}

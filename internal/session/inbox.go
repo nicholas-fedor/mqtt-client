@@ -51,6 +51,11 @@ func (i *inbox) acknowledge(delivery *Delivery, code packet.ReasonCode, reason s
 	delivery.code = code
 	delivery.reason = reason
 
+	if delivery.qos == packet.ExactlyOnce && !code.IsError() {
+		// The answer can have to wait for another message or for the next connection.
+		i.record(delivery)
+	}
+
 	i.flush(delivery.qos)
 
 	return nil
@@ -70,7 +75,7 @@ func (i *inbox) answer(delivery *Delivery) {
 		delivery.code = code
 		delivery.received = true
 
-		i.link.save(deliveryKey(delivery.id), func(record []byte) []byte { return record })
+		i.record(delivery)
 	} else {
 		i.forget(delivery)
 	}
@@ -167,7 +172,7 @@ func (i *inbox) forget(delivery *Delivery) {
 
 	delete(i.deliveries, delivery.id)
 
-	if delivery.received {
+	if delivery.qos == packet.ExactlyOnce && i.link.durable() {
 		i.link.remove(deliveryKey(delivery.id))
 	}
 }
@@ -227,6 +232,17 @@ func (i *inbox) receive(publish *packet.Publish) (*Delivery, error) {
 	i.deliveries[delivery.id] = delivery
 
 	return delivery, nil
+}
+
+// record stores that the application has a message at QoS 2, unless that is stored already. A later client then
+// does not pass the message on again.
+//
+// Parameters:
+//   - delivery: the message.
+func (i *inbox) record(delivery *Delivery) {
+	if i.link.durable() && !i.link.holds(deliveryKey(delivery.id)) {
+		i.link.save(deliveryKey(delivery.id), func(record []byte) []byte { return record })
+	}
 }
 
 // release ends the exchange of a message at QoS 2.

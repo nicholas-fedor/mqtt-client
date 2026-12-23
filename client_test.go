@@ -42,7 +42,7 @@ func TestClientConnectAndDisconnect(t *testing.T) {
 				var events []string
 
 				network := wire.NewNetwork(t)
-				client := newClient(t, network, Config{
+				client := clientFor(t, network, Config{
 					Version: test.version,
 					OnConnect: func(connection Connection) {
 						events = append(events, "connected with "+connection.Version.String())
@@ -89,137 +89,40 @@ func TestClientConnectAndDisconnect(t *testing.T) {
 	}
 }
 
-// TestClientDisconnectWaitsForTheBroker proves that the client leaves it to the broker to close the
-// connection, but not for longer than a second.
-func TestClientDisconnectWaitsForTheBroker(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		client, broker := opened(t, Config{}, accepted)
-		begin := time.Now()
-		result := start(func() error { return client.Disconnect(t.Context()) })
-
-		broker.Expect(normalEnd)
-		time.Sleep(time.Second / 2)
-		broker.Close()
-		require.NoError(t, <-result)
-		assert.Equal(t, time.Second/2, time.Since(begin))
-	})
-}
-
-// TestClientDisconnectGivesUp proves that Disconnect ends with its context, and without one after the
-// time that the broker has to react.
-func TestClientDisconnectGivesUp(t *testing.T) {
-	t.Parallel()
-
-	t.Run("context", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			client, _ := opened(t, Config{}, accepted)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-
-			defer cancel()
-
-			err := client.Disconnect(ctx)
-			require.ErrorIs(t, err, context.DeadlineExceeded)
-			require.NoError(t, client.Err())
-		})
-	})
-
-	t.Run("silent broker", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			client, _ := opened(t, Config{PingTimeout: 3 * time.Second}, accepted)
-			begin := time.Now()
-
-			require.ErrorContains(t, client.Disconnect(t.Context()), "DISCONNECT")
-			assert.Equal(t, 3*time.Second, time.Since(begin))
-		})
-	})
-}
-
-// TestClientDisconnectBeforeConnect proves that a client can be closed without a connection.
-func TestClientDisconnectBeforeConnect(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		client := newClient(t, wire.NewNetwork(t), Config{})
-
-		require.NoError(t, client.Disconnect(t.Context()))
-		<-client.Done()
-		require.NoError(t, client.Err())
-		require.ErrorIs(t, client.Connect(t.Context()), ErrClosed)
-	})
-}
-
-// TestClientDisconnectDuringConnect proves that Disconnect ends an attempt to connect. The broker can
-// have accepted the client already and must not publish the will then.
-func TestClientDisconnectDuringConnect(t *testing.T) {
-	t.Parallel()
-
-	for name, version := range map[string]Version{"5.0": V5, "3.1.1": V311} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				client, network, result := connecting(t, Config{Version: version})
-
-				broker := network.Accept()
-				broker.Receive()
-
-				ended := start(func() error { return client.Disconnect(t.Context()) })
-				broker.Expect(normalEnd)
-				broker.ExpectClose()
-				require.NoError(t, <-ended)
-				require.ErrorIs(t, <-result, ErrClosed)
-			})
-		})
-	}
-}
-
 // TestClientStartAfterClose proves that a connection that opens after Disconnect ends in good order, so
 // that the broker does not publish the will.
 func TestClientStartAfterClose(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		network := wire.NewNetwork(t)
-		client := newClient(t, network, Config{})
-		opening := make(chan *transport)
+		client := clientFor(t, network, Config{})
+		opening := make(chan *handshake)
 
-		require.NoError(t, client.begin())
+		first, err := client.claim(t.Context())
+		require.NoError(t, err)
+		assert.True(t, first)
 
 		go func() {
-			transport, err := client.establish(t.Context())
+			opened, err := client.opener.establish(t.Context())
 			assert.NoError(t, err)
 
-			opening <- transport
+			opening <- opened
 		}()
 
 		broker := network.Accept()
 		broker.Receive()
 		broker.Send(accepted)
 
-		transport := <-opening
+		opened := <-opening
 		result := start(func() error { return client.Disconnect(t.Context()) })
 
 		synctest.Wait()
-		require.ErrorIs(t, client.start(transport), ErrClosed)
+
+		go client.run(client.use(opened))
+
 		broker.Expect(normalEnd)
 		broker.Close()
 		require.NoError(t, <-result)
-	})
-}
-
-// TestClientDisconnectDoesNotWaitForever proves that Disconnect ends with its context while an attempt
-// to connect does not end.
-func TestClientDisconnectDoesNotWaitForever(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		client := newClient(t, wire.NewNetwork(t), Config{})
-		require.NoError(t, client.begin())
-
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
-
-		require.ErrorIs(t, client.Disconnect(ctx), context.DeadlineExceeded)
-		client.rest()
 	})
 }
 
@@ -229,7 +132,7 @@ func TestClientConnectTwice(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		network := wire.NewNetwork(t)
-		client := newClient(t, network, Config{})
+		client := clientFor(t, network, Config{})
 		first := start(func() error { return client.Connect(t.Context()) })
 		broker := network.Accept()
 		broker.Receive()
@@ -241,7 +144,7 @@ func TestClientConnectTwice(t *testing.T) {
 
 		second := start(func() error { return client.Connect(t.Context()) })
 
-		broker.Send(wire.Packet(0x20, []byte{0, 0x87}, wire.Properties()))
+		broker.Send(refusedWith(0x87))
 		assertReason(t, packet.NotAuthorized, <-first)
 
 		accept(t, network, second, accepted)
@@ -253,7 +156,7 @@ func TestClientWithoutConnection(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		authenticator := new(stubAuthenticator)
-		client := newClient(t, wire.NewNetwork(t), Config{Authenticator: authenticator})
+		client := clientFor(t, wire.NewNetwork(t), Config{Authenticator: authenticator})
 
 		require.ErrorIs(t, client.Reauthenticate(t.Context()), ErrConnectionLost)
 		assert.Empty(t, authenticator.calls)
@@ -306,19 +209,6 @@ func TestClientConnectWhileTheConnectionEnds(t *testing.T) {
 	})
 }
 
-// TestClientDisconnectWithWillDuringAWrite proves that a write that DisconnectWithWill cuts short in
-// 3.1.1 is not an error, since there is no DISCONNECT packet that could be lost.
-func TestClientDisconnectWithWillDuringAWrite(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		client, _ := opened(t, Config{Version: V311}, accepted311)
-
-		require.NoError(t, client.transport.send(new(packet.PingReq)))
-		synctest.Wait()
-		require.NoError(t, client.DisconnectWithWill(t.Context()))
-	})
-}
-
 // TestNewKeepsNoReference proves that the caller can use the memory of the configuration again.
 func TestNewKeepsNoReference(t *testing.T) {
 	t.Parallel()
@@ -327,7 +217,7 @@ func TestNewKeepsNoReference(t *testing.T) {
 		payload := []byte("w")
 		user := []UserProperty{{Key: "k", Value: "v"}}
 		network := wire.NewNetwork(t)
-		client := newClient(t, network, Config{
+		client := clientFor(t, network, Config{
 			Password: password, UserProperties: user, Will: &Will{Topic: "t", Payload: payload},
 		})
 

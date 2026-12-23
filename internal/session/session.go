@@ -154,6 +154,12 @@ func (s *Session) Close(reason error) {
 	s.requests.close(reason)
 }
 
+// Doubt notes that the broker can have replaced the session by a new one, which it then resumes. The next connection
+// renews the subscriptions. There must not be a connection.
+func (s *Session) Doubt() {
+	s.requests.doubt()
+}
+
 // End ends the connection, if there is one.
 //
 // Parameters:

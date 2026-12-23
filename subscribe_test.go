@@ -193,7 +193,7 @@ func TestClientSubscribeMistake(t *testing.T) {
 	t.Parallel()
 
 	config := Config{Version: V311, Handler: HandlerFunc(ignore)}
-	client := newClient(t, wire.NewNetwork(t), config)
+	client := clientFor(t, wire.NewNetwork(t), config)
 	good := Subscription{Filter: "a"}
 
 	tests := []struct {
@@ -222,7 +222,7 @@ func TestClientSubscribeMistake(t *testing.T) {
 	_, err = client.Unsubscribe(t.Context(), "")
 	require.ErrorIs(t, err, packet.ErrMalformed)
 
-	publisher := newClient(t, wire.NewNetwork(t), Config{})
+	publisher := clientFor(t, wire.NewNetwork(t), Config{})
 
 	_, err = publisher.Subscribe(t.Context(), good)
 	require.ErrorIs(t, err, ErrConfig, "nobody takes the messages")
@@ -251,7 +251,7 @@ func TestClientSubscribeGivesUp(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		network := wire.NewNetwork(t)
-		client := newClient(t, network, Config{Handler: HandlerFunc(ignore)})
+		client := clientFor(t, network, Config{Handler: HandlerFunc(ignore)})
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 
 		defer cancel()
@@ -305,7 +305,7 @@ func TestClientSubscribeGivesUpAfterAnAnswer(t *testing.T) {
 func TestClientSubscribeClosed(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		client := newClient(t, wire.NewNetwork(t), Config{Handler: HandlerFunc(ignore)})
+		client := clientFor(t, wire.NewNetwork(t), Config{Handler: HandlerFunc(ignore)})
 		results, failure := subscribing(func() ([]Result, error) {
 			return client.Subscribe(t.Context(), Subscription{Filter: "a"})
 		})

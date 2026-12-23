@@ -393,3 +393,58 @@ func TestReceiveOnceBefore311(t *testing.T) {
 	rig.expect(&packet.PubComp{PacketID: 2})
 	assert.NotContains(t, rig.records, "delivery/2")
 }
+
+// TestAcknowledgeOutOfOrder proves that a message at QoS 2 is stored when the application acknowledges it, also
+// while the answer waits for that of an earlier message. A later client does not get the message again.
+func TestAcknowledgeOutOfOrder(t *testing.T) {
+	t.Parallel()
+
+	rig := connected(t, func(*Terms) {})
+	rig.receive(message("a", packet.ExactlyOnce, 1))
+	rig.acknowledge(rig.receive(message("b", packet.ExactlyOnce, 2)))
+	assert.Empty(t, rig.next())
+	assert.Equal(t, []string{"client", "delivery/2"}, keys(rig.records))
+
+	next := rig.restart()
+	next.begin()
+	next.next()
+	first := next.receive(repeated("a", packet.ExactlyOnce, 1))
+	assert.Nil(t, next.receive(repeated("b", packet.ExactlyOnce, 2)))
+	next.acknowledge(first)
+	next.expect(&packet.PubRec{PacketID: 1}, &packet.PubRec{PacketID: 2})
+}
+
+// TestAcknowledgeWithoutConnection proves that a message at QoS 2 that the application acknowledges between two
+// connections does not reach a later client again. A refusal is not stored, so the later client decides anew.
+func TestAcknowledgeWithoutConnection(t *testing.T) {
+	t.Parallel()
+
+	rig := connected(t, func(*Terms) {})
+	accepted := rig.receive(message("a", packet.ExactlyOnce, 1))
+	refused := rig.receive(message("b", packet.ExactlyOnce, 2))
+	once := rig.receive(message("c", packet.AtLeastOnce, 3))
+	rig.next()
+	rig.End(errStub)
+
+	rig.acknowledge(accepted, once)
+	require.NoError(t, rig.Acknowledge(refused, packet.NotAuthorized, ""))
+	rig.next()
+	assert.Equal(t, []string{"client", "delivery/1"}, keys(rig.records))
+
+	next := rig.restart()
+	next.begin()
+	next.next()
+	assert.Nil(t, next.receive(repeated("a", packet.ExactlyOnce, 1)))
+	next.expect(&packet.PubRec{PacketID: 1})
+	assert.NotNil(t, next.receive(repeated("b", packet.ExactlyOnce, 2)))
+	next.handle(&packet.PubRel{PacketID: 1})
+	next.expect(&packet.PubComp{PacketID: 1})
+	assert.Equal(t, []string{"client"}, keys(next.records))
+
+	// The client that is still there answers in the same way.
+	rig.begin()
+	rig.next()
+	assert.Nil(t, rig.receive(repeated("a", packet.ExactlyOnce, 1)))
+	assert.Nil(t, rig.receive(repeated("b", packet.ExactlyOnce, 2)))
+	rig.expect(&packet.PubRec{PacketID: 1}, &packet.PubRec{PacketID: 2, ReasonCode: packet.NotAuthorized})
+}

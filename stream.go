@@ -92,7 +92,7 @@ func (s *stream) lastWords(reason error) []byte {
 		return nil
 	}
 
-	return farewell(s.version, code)
+	return farewell(s.version, code, nil)
 }
 
 // next reads the next packet.
@@ -126,11 +126,12 @@ func (s *stream) now() time.Duration {
 // Parameters:
 //   - version: the version of the connection.
 //   - code: the reason code.
+//   - properties: the properties, or nil.
 //
 // Returns:
-//   - []byte: the bytes of the packet. There are none when 3.1.1 has no packet for the code.
-func farewell(version Version, code ReasonCode) []byte {
-	encoded, err := packet.Append(nil, version, &packet.Disconnect{Properties: nil, ReasonCode: code})
+//   - []byte: the bytes of the packet. There are none when 3.1.1 has no packet for the code or the properties.
+func farewell(version Version, code ReasonCode, properties *packet.Properties) []byte {
+	encoded, err := packet.Append(nil, version, &packet.Disconnect{Properties: properties, ReasonCode: code})
 	if err != nil {
 		return nil
 	}

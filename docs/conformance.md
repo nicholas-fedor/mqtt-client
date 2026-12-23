@@ -30,15 +30,17 @@ Each row names the tests that fail when the client breaks the requirement.
 | 2.2.2 | 1 | `TestPropertiesRefusedOnRead`, `TestPublish` |
 | 3.1.0 | 1 | `TestClientConnectAndDisconnect` |
 | 3.1.2 | 1 | `TestConnect`, `TestConnectRefusedOnRead` |
+| 3.1.2 | 4 | `TestSessionEndsWithTheConnection`, `TestConnectDiscardsAnUnknownSession` |
 | 3.1.2 | 9, 16 to 19 | `TestConnect`, `TestConnectRefusedOnRead` |
 | 3.1.2 | 11 to 13 | `TestConnectRefusedOnRead`, `TestConnectRefusedOnWrite` |
 | 3.1.2 | 20, 21 | `TestKeepAlive`, `TestKeepAliveAfterASlowAnswer` |
-| 3.1.2 | 23 | `TestResend`, `TestReceiveTwice` |
+| 3.1.2 | 23 | `TestResend`, `TestReceiveTwice`, `TestSessionGoesOn` |
 | 3.1.2 | 30 | `TestAuthentication` |
 | 3.1.3 | 1, 3 | `TestConnect`, `TestConnectRefusedOnRead` |
+| 3.1.3 | 2 | `TestStoreKeepsTheSession`, `TestStoreRefused` |
 | 3.1.3 | 4 | `TestConnectRefusedOnRead`, `TestConnectRefusedOnWrite` |
 | 3.1.3 | 11, 12 | `TestConnectRefusedOnWrite`, `TestValidateString` |
-| 3.2.2 | 4 | `TestConnectBadAnswer` |
+| 3.2.2 | 4 | `TestConnectBadAnswer`, `TestConnectDiscardsAnUnknownSession` |
 | 3.2.2 | 5 | `TestLostSession` |
 | 3.2.2 | 11, 14 | `TestSendRefused` |
 | 3.2.2 | 15 | `TestReauthenticateAboveTheLimit` |
@@ -120,11 +122,13 @@ Each row names the tests that fail when the client breaks the requirement.
 | 2.3.1 | 5 | `TestPublish` |
 | 2.3.1 | 6 | `TestPublishAtLeastOnce`, `TestPublishExactlyOnce`, `TestReceive` |
 | 3.1.0 | 1 | `TestClientConnectAndDisconnect` |
-| 3.1.2 | 4 | `TestResend`, `TestReceiveTwice` |
+| 3.1.2 | 4 | `TestResend`, `TestReceiveTwice`, `TestSessionGoesOn` |
+| 3.1.2 | 6 | `TestSessionEndsWithTheConnection`, `TestConnectDiscardsAnUnknownSession` |
 | 3.1.2 | 9, 11, 18 to 21 | `TestConnect`, `TestConnectRefusedOnRead` |
 | 3.1.2 | 13 to 15, 22 | `TestConnectRefusedOnRead`, `TestConnectRefusedOnWrite` |
 | 3.1.2 | 23 | `TestKeepAlive` |
 | 3.1.3 | 1, 3 | `TestConnect`, `TestConnectRefusedOnRead` |
+| 3.1.3 | 2 | `TestStoreKeepsTheSession`, `TestStoreRefused` |
 | 3.1.3 | 4 | `TestConnectRefusedOnRead`, `TestConnectRefusedOnWrite` |
 | 3.1.3 | 7 | `TestConnectRefusedOnWrite` |
 | 3.1.3 | 10, 11 | `TestConnectRefusedOnWrite`, `TestValidateString` |
@@ -155,6 +159,7 @@ Each row names the tests that fail when the client breaks the requirement.
 | 4.7.1 | 2, 3 | `TestValidateTopicFilter`, `TestMatch` |
 | 4.7.3 | 1 to 3 | `TestValidateTopicFilter`, `TestValidateTopicName` |
 | 4.8.0 | 1 | `TestTransportEnds` |
+| 4.8.0 | 2 | `TestStoreFailsForAnAnswer` |
 | 7.0.0 | 2 | `TestPublish` |
 | 7.1.2 | 1 | `TestConnectOverTCP` |
 

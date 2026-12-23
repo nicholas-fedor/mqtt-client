@@ -192,7 +192,7 @@ func parseSubscription(filter string, content []byte) (subscription, error) {
 		return none, fmt.Errorf("%w: it holds other topic filters", ErrRecord)
 	}
 
-	return subscription{subscribe: subscribe, confirmed: content[0] != 0}, nil
+	return subscription{subscribe: subscribe, confirmed: content[0] != 0, doubted: false}, nil
 }
 
 // subscriptionKey returns the key of a subscription.

@@ -200,6 +200,79 @@ func TestRenewOvertaken(t *testing.T) {
 	rig.expect(replaced)
 }
 
+// TestRenewInDoubt proves that the session renews the subscriptions when the broker can have replaced it unnoticed.
+// The retained messages come again only if the subscription is new, unless they can have been lost with the connection
+// of an earlier renewal. A client that restarts renews the subscriptions too.
+func TestRenewInDoubt(t *testing.T) {
+	t.Parallel()
+
+	never := subscribeTo(0, "b")
+	never.Subscriptions[0].RetainHandling = packet.DoNotSendRetained
+
+	rig := connected(t, func(*Terms) {})
+	rig.Subscribe(subscribeTo(0, "a"))
+	rig.Subscribe(never)
+	rig.next()
+	rig.handle(
+		&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{1}},
+		&packet.SubAck{PacketID: 2, ReasonCodes: []packet.ReasonCode{1}},
+	)
+	rig.End(errStub)
+	rig.Doubt()
+	rig.Doubt()
+	rig.next()
+
+	next := rig.restart()
+	next.begin()
+	assert.Equal(t, []string{"a", "b"}, renewed(next.next()))
+
+	ifNew := subscribeTo(3, "a")
+	ifNew.Subscriptions[0].RetainHandling = packet.SendRetainedIfNew
+	never.PacketID = 4
+
+	rig.begin()
+	rig.expect(ifNew, never)
+
+	never.PacketID = 6
+
+	rig.reconnect()
+	rig.expect(subscribeTo(5, "a"), never)
+	rig.handle(
+		&packet.SubAck{PacketID: 5, ReasonCodes: []packet.ReasonCode{1}},
+		&packet.SubAck{PacketID: 6, ReasonCodes: []packet.ReasonCode{1}},
+	)
+	rig.next()
+
+	rig.reconnect()
+	rig.expect()
+}
+
+// TestRenewInDoubtFully proves that the session asks for the retained messages when it knows that the broker has a new
+// session, and in 3.1.1.
+func TestRenewInDoubtFully(t *testing.T) {
+	t.Parallel()
+
+	for name, change := range map[string]func(*Terms){
+		"new session": func(terms *Terms) { terms.Present = false },
+		"3.1.1":       func(terms *Terms) { terms.Version = packet.V311 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rig := connected(t, func(*Terms) {})
+			rig.Subscribe(subscribeTo(0, "a"))
+			rig.next()
+			rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{1}})
+			rig.End(errStub)
+			rig.Doubt()
+
+			change(&rig.terms)
+			rig.begin()
+			rig.expect(subscribeTo(2, "a"))
+		})
+	}
+}
+
 // TestRenewStored proves that a subscription is stored as soon as the session lasts, also when an earlier
 // renewal of it got no answer.
 func TestRenewStored(t *testing.T) {

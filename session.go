@@ -19,28 +19,38 @@ import (
 type sharedSession struct {
 	// session holds the state.
 	session *session.Session
+	// store keeps the state when the program ends, or is nil.
+	store Store
+	// outage is the reason why there is no connection, or nil when there is one.
+	outage error
 	// wake tells the writer of the connection that there is something to write.
 	wake chan struct{}
 	// queuing is the turn of the call that adds a message to the queue. The others wait in order.
 	queuing turn
 	// room tells the call that has the turn that the queue has become shorter.
 	room chan struct{}
-	// mu guards session.
+	// mu guards session and outage.
 	mu sync.Mutex
 }
+
+// errNotConnected is the reason why there is no connection before the first one.
+var errNotConnected = errors.New("no connection yet")
 
 // newSharedSession returns a session without any state.
 //
 // Parameters:
-//   - limit: the most memory that the messages in the queue take, in bytes.
+//   - config: the configuration of the client.
 //   - report: takes an error that no call waits for. It must not wait.
 //
 // Returns:
 //   - *sharedSession: the session.
-func newSharedSession(limit int, report func(failure error)) *sharedSession {
+func newSharedSession(config *Config, report func(failure error)) *sharedSession {
+	hooks := session.Hooks{Refusal: newReasonError, Report: report}
+
 	return &sharedSession{
-		session: session.New(session.Hooks{Refusal: newReasonError, Report: report}, limit, false),
-		wake:    make(chan struct{}, 1), queuing: newTurn(), room: make(chan struct{}, 1), mu: sync.Mutex{},
+		session: session.New(hooks, config.MaximumQueueSize, config.Store != nil), store: config.Store,
+		outage: errNotConnected, wake: make(chan struct{}, 1), queuing: newTurn(), room: make(chan struct{}, 1),
+		mu: sync.Mutex{},
 	}
 }
 
@@ -109,6 +119,7 @@ func (s *sharedSession) begin(terms session.Terms) {
 	s.mu.Lock()
 	defer s.release()
 
+	s.outage = nil
 	s.session.Begin(terms)
 }
 
@@ -124,6 +135,14 @@ func (s *sharedSession) close(reason error) {
 	notify(s.room)
 }
 
+// doubt notes that the broker can have replaced the session by a new one.
+func (s *sharedSession) doubt() {
+	s.mu.Lock()
+	defer s.release()
+
+	s.session.Doubt()
+}
+
 // end ends the connection.
 //
 // Parameters:
@@ -132,7 +151,19 @@ func (s *sharedSession) end(reason error) {
 	s.mu.Lock()
 	defer s.release()
 
+	s.outage = reason
 	s.session.End(reason)
+}
+
+// fail notes that an attempt to connect has failed.
+//
+// Parameters:
+//   - reason: why it failed.
+func (s *sharedSession) fail(reason error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.outage = reason
 }
 
 // handle acts on a packet of the broker other than a message.
@@ -149,24 +180,46 @@ func (s *sharedSession) handle(received packet.Packet) error {
 	return s.session.Handle(received) //nolint:wrapcheck // The error names the packet.
 }
 
-// next returns the packets to write next.
+// lapse returns why a call ends whose context has ended.
+//
+// Parameters:
+//   - ctx: the context.
+//
+// Returns:
+//   - error: the cause of the end of the context. Without a connection it also wraps the reason for that.
+func (s *sharedSession) lapse(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.outage == nil {
+		return context.Cause(ctx)
+	}
+
+	return fmt.Errorf("%w: %w", context.Cause(ctx), s.outage)
+}
+
+// next returns the packets to write next, after it has stored the changes behind them. Only one goroutine at
+// a time can call it.
 //
 // Parameters:
 //   - batch: the slice to append to.
 //
 // Returns:
-//   - []byte: the extended slice.
+//   - []byte: the extended slice, or batch after an error.
 //   - error: the reason why the connection has to end, or nil.
 func (s *sharedSession) next(batch []byte) ([]byte, error) {
-	s.mu.Lock()
-	defer s.release()
+	extended, changes, err := s.take(batch)
+	if err != nil {
+		return batch, err
+	}
 
-	// There are no changes to store, because the session ends with the connection.
-	batch, _, err := s.session.Next(batch, time.Now())
+	// The session is free meanwhile, because a disk can be slow.
+	err = s.save(changes)
+	if err != nil {
+		return batch, err
+	}
 
-	notify(s.room)
-
-	return batch, err //nolint:wrapcheck // The error names the packet.
+	return extended, nil
 }
 
 // publish adds a message to the queue and waits for room in it.
@@ -184,7 +237,7 @@ func (s *sharedSession) publish(ctx context.Context, publish *packet.Publish) (*
 
 	err := s.queuing.take(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("waiting for room in the queue: %w", err)
+		return nil, fmt.Errorf("waiting for room in the queue: %w", s.lapse(ctx))
 	}
 	defer s.queuing.pass()
 
@@ -201,7 +254,7 @@ func (s *sharedSession) publish(ctx context.Context, publish *packet.Publish) (*
 		select {
 		case <-s.room:
 		case <-ctx.Done():
-			return nil, fmt.Errorf("waiting for room in the queue: %w", context.Cause(ctx))
+			return nil, fmt.Errorf("waiting for room in the queue: %w", s.lapse(ctx))
 		}
 	}
 }
@@ -230,6 +283,17 @@ func (s *sharedSession) release() {
 	s.mu.Unlock()
 }
 
+// resumable reports whether the client has a session that the broker can resume.
+//
+// Returns:
+//   - bool: true when it has.
+func (s *sharedSession) resumable() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.session.ClientID() != ""
+}
+
 // subscribe makes requests for subscriptions.
 //
 // Parameters:
@@ -247,6 +311,23 @@ func (s *sharedSession) subscribe(packets []*packet.Subscribe) []*session.Reques
 	}
 
 	return requests
+}
+
+// take takes the packets to write next and the changes behind them.
+//
+// Parameters:
+//   - batch: the slice to append to.
+//
+// Returns:
+//   - []byte: the extended slice.
+//   - session.Changes: the changes, or nil.
+//   - error: the reason why the connection has to end, or nil.
+func (s *sharedSession) take(batch []byte) ([]byte, session.Changes, error) {
+	s.mu.Lock()
+	defer s.release()
+	defer notify(s.room)
+
+	return s.session.Next(batch, time.Now()) //nolint:wrapcheck // The error names the packet.
 }
 
 // tryPublish adds a message to the queue if there is room.

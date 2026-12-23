@@ -15,7 +15,7 @@ These are the sources behind the client. [Provenance](provenance.md) says which 
 
 | Name | Source | Role |
 | --- | --- | --- |
-| Eclipse Mosquitto | <https://github.com/eclipse-mosquitto/mosquitto> | How a broker refuses a protocol version |
+| Eclipse Mosquitto | <https://github.com/eclipse-mosquitto/mosquitto> | How a broker refuses a protocol version and which sessions it saves |
 
 ## Operating Systems
 
