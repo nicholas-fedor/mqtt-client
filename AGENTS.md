@@ -8,8 +8,8 @@ mqtt-client is an MQTT 5.0 and 3.1.1 client library for Go. Its root package is 
 
 ## Workflow
 
-- Never push, tag or rewrite history without the maintainer's approval.
-- Until the first release, the maintainer's changes are committed directly to `main`. Do not create branches or open pull requests for them.
+- Never commit, push, tag or rewrite history without the maintainer's approval for that action. Approval of one commit does not extend to the next.
+- `main` accepts changes only through pull requests, which are squash merged.
 - While you work, run the tests and lint of the packages you touch, such as `go test -race -count=1 ./packet/...` and `golangci-lint run --config build/golangci-lint/golangci-lint.yaml ./packet/...`.
 - Run `task check` before a change that reaches the Taskfile, the lint config, a `go.mod` file or packages across the tree.
 - `issues.fix` is on, so golangci-lint can rewrite code. Review `git diff` after every lint run.
