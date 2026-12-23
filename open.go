@@ -128,5 +128,7 @@ func (c *Client) open(ctx context.Context, version Version, credentials Credenti
 		return nil, err
 	}
 
-	return newTransport(stream, newConnection(connect, answer), c.config.PingTimeout), nil
+	info := newConnection(connect, answer)
+
+	return c.newTransport(stream, info, info.terms(connect, c.config.OutboundTopicAliases)), nil
 }

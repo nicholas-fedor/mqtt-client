@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -28,7 +29,8 @@ type ReasonError struct {
 	Code ReasonCode
 }
 
-// reportedError is an error that the client reports to the broker when it ends the connection.
+// reportedError is an error with the reason code that the broker gets for it. An error of the packet package
+// has one without this.
 type reportedError struct {
 	// err is the error.
 	err error
@@ -44,6 +46,10 @@ var (
 	ErrClosed = errors.New("client is closed")
 	// ErrConnectionLost reports that the connection ended before the broker answered.
 	ErrConnectionLost = errors.New("connection lost")
+	// ErrUnconfirmed reports a message that was sent and not acknowledged. The broker may have it.
+	ErrUnconfirmed = session.ErrUnconfirmed
+	// ErrExpired reports a message that expired before it was sent.
+	ErrExpired = session.ErrExpired
 	// ErrUnsupported reports something that the broker or the version of the connection does not have.
 	ErrUnsupported = packet.ErrUnsupported
 	// ErrTooLarge reports a packet above the size limit of its receiver.
@@ -104,8 +110,8 @@ func isPlainClose(reason error) bool {
 //   - properties: the properties of the packet, or nil.
 //
 // Returns:
-//   - *ReasonError: the error.
-func newReasonError(kind packet.Type, code ReasonCode, subject string, properties *packet.Properties) *ReasonError {
+//   - error: the error.
+func newReasonError(kind packet.Type, code ReasonCode, subject string, properties *packet.Properties) error {
 	properties = cmp.Or(properties, new(packet.Properties))
 
 	return &ReasonError{
@@ -137,9 +143,7 @@ func (r *reportedError) Unwrap() error {
 //   - args: the values of the format.
 //
 // Returns:
-//   - error: a [reportedError].
+//   - error: the error.
 func unexpectedf(format string, args ...any) error {
-	err := fmt.Errorf("%w: unexpected %s", packet.ErrProtocol, fmt.Sprintf(format, args...))
-
-	return &reportedError{err: err, code: packet.ProtocolError}
+	return fmt.Errorf("%w: unexpected %s", packet.ErrProtocol, fmt.Sprintf(format, args...))
 }

@@ -55,6 +55,7 @@ Each row names the tests that fail when the client breaks the requirement.
 | 3.3.2 | 10 | `TestReceiveAlias` |
 | 3.3.2 | 13, 14, 19 | `TestFormRefusedOnWrite` |
 | 3.3.4 | 1 | `TestReceive` |
+| 3.3.4 | 6 | `TestPublish` |
 | 3.3.4 | 7, 8 | `TestSendOrder` |
 | 3.4.2 | 1 | `TestReasonCodePackets` |
 | 3.4.2 | 2, 3 | `TestReceiveReasonTooLong` |
@@ -111,6 +112,7 @@ Each row names the tests that fail when the client breaks the requirement.
 | 1.5.3 | 1, 2 | `TestValidateString` |
 | 1.5.3 | 3 | `TestReadKeepsAByteOrderMark` |
 | 2.2.2 | 1 | `TestReadRefusesTheHeader` |
+| 2.2.2 | 2 | `TestTransportEnds` |
 | 2.3.1 | 1 | `TestPublishRefusedOnWrite`, `TestSubscribeRefusedOnWrite`, `TestUnsubscribeRefusedOnWrite` |
 | 2.3.1 | 2, 3 | `TestIdentifiers`, `TestExchange` |
 | 2.3.1 | 5 | `TestPublish` |
@@ -149,6 +151,9 @@ Each row names the tests that fail when the client breaks the requirement.
 | 4.7.1 | 1 | `TestValidateTopicName` |
 | 4.7.1 | 2, 3 | `TestValidateTopicFilter`, `TestMatch` |
 | 4.7.3 | 1 to 3 | `TestValidateTopicFilter`, `TestValidateTopicName` |
+| 4.8.0 | 1 | `TestTransportEnds` |
+| 7.0.0 | 2 | `TestPublish` |
+| 7.1.2 | 1 | `TestConnectOverTCP` |
 
 ## Requirements for Servers Only
 

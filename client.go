@@ -23,6 +23,8 @@ type Client struct {
 	config *Config
 	// exchanger runs the enhanced authentications, or is nil.
 	exchanger *exchanger
+	// session holds what the client and the broker exchange.
+	session *sharedSession
 	// transport is the open connection, or nil.
 	transport *transport
 	// done is closed when the client has stopped.
@@ -56,7 +58,8 @@ func New(config Config) (*Client, error) {
 	config.UserProperties = slices.Clone(config.UserProperties)
 
 	if config.Will != nil {
-		config.Will = &Will{Message: *config.Will.clone(), Delay: config.Will.Delay}
+		config.Will = new(*config.Will)
+		config.Will.detach()
 	}
 
 	err := config.prepare()
@@ -66,9 +69,12 @@ func New(config Config) (*Client, error) {
 
 	life, finish := context.WithCancelCause(context.Background())
 	client := &Client{
-		life: life, finish: finish, config: &config, exchanger: nil, transport: nil, done: make(chan struct{}),
-		connecting: newTurn(), clientID: config.ClientID, hooks: hooks{}, mu: sync.Mutex{}, version: 0, busy: false,
+		life: life, finish: finish, config: &config, exchanger: nil, session: nil, transport: nil,
+		done: make(chan struct{}), connecting: newTurn(), clientID: config.ClientID, hooks: hooks{}, mu: sync.Mutex{},
+		version: 0, busy: false,
 	}
+
+	client.session = newSharedSession(config.MaximumQueueSize, client.report)
 
 	if config.Authenticator != nil {
 		client.exchanger = &exchanger{authenticator: config.Authenticator, turn: newTurn()}
@@ -267,6 +273,16 @@ func (c *Client) end(ctx context.Context, code ReasonCode) error {
 	return failure
 }
 
+// report passes an error that no call returns to the application.
+//
+// Parameters:
+//   - failure: the error.
+func (c *Client) report(failure error) {
+	if c.config.OnError != nil {
+		c.hooks.add(func() { c.config.OnError(failure) })
+	}
+}
+
 // rest notes the end of a connection or of an attempt to open one.
 func (c *Client) rest() {
 	c.mu.Lock()
@@ -333,7 +349,7 @@ func (c *Client) start(transport *transport) error {
 	return nil
 }
 
-// stop closes the client. Only the first call has an effect.
+// stop closes the client, which ends every call that waits. Only the first call has an effect.
 //
 // Parameters:
 //   - reason: an [ErrClosed], which wraps the reason if there is one.
@@ -346,6 +362,7 @@ func (c *Client) stop(reason error) *transport {
 
 	if c.life.Err() == nil {
 		c.finish(reason)
+		c.session.close(reason)
 
 		if !c.busy {
 			close(c.done)

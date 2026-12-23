@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -23,19 +24,21 @@ type transport struct {
 	life context.Context //nolint:containedctx // It stands for the connection, not for a call.
 	// stream reads the packets of the broker.
 	stream *stream
+	// session holds what the client and the broker exchange.
+	session *sharedSession
+	// terms holds what the session has to know about the connection.
+	terms session.Terms
 	// finish ends life.
 	finish context.CancelCauseFunc
 	// alarm goes off when the keep alive needs attention, and in the end to close the connection.
 	alarm *time.Timer
 	// challenges takes the AUTH packets of the broker during a re-authentication. It is nil otherwise.
 	challenges chan<- *packet.Auth
-	// wake tells the writer that there is something to write.
-	wake chan struct{}
 	// drained is closed when the reader has stopped.
 	drained chan struct{}
 	// failure is the error of the last write, or nil.
 	failure error
-	// outgoing holds the bytes of the packets that wait for the writer.
+	// outgoing holds the bytes of the packets that wait for the writer and do not belong to the session.
 	outgoing []byte
 	// farewell holds the bytes of the DISCONNECT packet that ends the connection, if there is one.
 	farewell []byte
@@ -53,8 +56,9 @@ const (
 	// drainTime is how long the client waits for the broker to close the connection after a DISCONNECT
 	// packet. When the client closes first, the packet can be lost with the bytes that it has not read.
 	drainTime = time.Second
-	// batchSize is the most bytes of memory that the writer keeps for the next packets.
-	batchSize = 64 << 10
+	// spareSize is the most bytes of memory that the writer keeps for the next packets. It is several times
+	// what the session hands out at once.
+	spareSize = 256 << 10
 )
 
 // newTransport returns the transport of a connection that the broker accepted.
@@ -62,16 +66,16 @@ const (
 // Parameters:
 //   - stream: the stream of the connection.
 //   - info: the description of the connection.
-//   - pingTimeout: how long the broker can take to react.
+//   - terms: what the session has to know about the connection.
 //
 // Returns:
 //   - *transport: the transport. The caller has to run it.
-func newTransport(stream *stream, info Connection, pingTimeout time.Duration) *transport {
+func (c *Client) newTransport(stream *stream, info Connection, terms session.Terms) *transport {
 	life, finish := context.WithCancelCause(context.Background())
 	transport := &transport{
-		life: life, stream: stream, finish: finish, alarm: nil, challenges: nil, wake: make(chan struct{}, 1),
-		drained: make(chan struct{}), failure: nil, outgoing: nil, farewell: nil, info: info,
-		keepAlive: newKeepAlive(stream.written, info.KeepAlive, pingTimeout), closeAt: 0, mu: sync.Mutex{},
+		life: life, stream: stream, session: c.session, terms: terms, finish: finish, alarm: nil,
+		challenges: nil, drained: make(chan struct{}), failure: nil, outgoing: nil, farewell: nil, info: info,
+		keepAlive: newKeepAlive(stream.written, info.KeepAlive, c.config.PingTimeout), closeAt: 0, mu: sync.Mutex{},
 	}
 
 	transport.mu.Lock()
@@ -113,7 +117,7 @@ func (t *transport) checkAlive() bool {
 
 	if ping {
 		t.outgoing, _ = packet.Append(t.outgoing, t.info.Version, new(packet.PingReq)) //nolint:errcheck // It is empty.
-		t.wakeWriter()
+		notify(t.session.wake)
 	}
 
 	if wait == 0 {
@@ -134,31 +138,48 @@ func (t *transport) closeAfter(wait time.Duration) {
 	t.alarm.Reset(wait)
 }
 
-// collect takes the bytes that wait for the writer.
+// collect puts together what the writer writes next.
 //
 // Parameters:
-//   - batch: memory to use again.
+//   - batch: an empty slice with memory to use.
 //
 // Returns:
 //   - []byte: the bytes of whole packets, or none.
 //   - bool: true when nothing follows them.
 func (t *transport) collect(batch []byte) ([]byte, bool) {
+	reason := context.Cause(t.life)
+
+	// After the application has asked for the end, the session has only acknowledgements left. After a failure
+	// the broker gets none of what it has.
+	if reason == nil || isPlainClose(reason) {
+		extended, err := t.session.next(batch)
+		if err != nil && reason == nil {
+			// The next batch tells the broker why.
+			t.fail(err)
+
+			return nil, false
+		}
+
+		if err == nil {
+			batch = extended
+		}
+	}
+
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if cap(batch) > batchSize {
-		// A large packet must not hold its memory for as long as the connection lasts.
-		batch = nil
+	batch = append(batch, t.outgoing...)
+	t.outgoing = t.outgoing[:0]
+
+	if reason != nil {
+		batch = append(batch, t.farewell...)
 	}
 
-	batch, t.outgoing = t.outgoing, batch[:0]
-
-	batch = append(batch, t.farewell...)
 	if len(batch) > 0 {
 		t.keepAlive.writing(t.stream.now(), len(batch))
 	}
 
-	return batch, t.life.Err() != nil
+	return batch, reason != nil
 }
 
 // end decides how the connection ends. Only the first call has a say in that.
@@ -174,7 +195,7 @@ func (t *transport) end(reason error, farewell []byte) {
 		t.farewell = farewell
 		t.finish(reason)
 		t.closeAfter(t.keepAlive.patience(t.stream.now()))
-		t.wakeWriter()
+		notify(t.session.wake)
 	}
 
 	t.mu.Unlock()
@@ -213,7 +234,7 @@ func (t *transport) handle(received packet.Packet) error {
 	default:
 	}
 
-	return unexpectedf("%s packet", received.Type())
+	return t.session.handle(received)
 }
 
 // leave ends the connection because the application asks for it.
@@ -266,11 +287,13 @@ func (t *transport) read() {
 	_, _ = io.Copy(io.Discard, t.stream.conn) //nolint:errcheck // The connection has ended either way.
 }
 
-// run reads and writes until the connection has ended.
+// run carries the session until the connection has ended.
 //
 // Returns:
 //   - error: the reason for the end.
 func (t *transport) run() error {
+	t.session.begin(t.terms)
+
 	go t.read()
 
 	t.write()
@@ -284,10 +307,13 @@ func (t *transport) run() error {
 
 	_ = t.stream.conn.Close()
 
-	return context.Cause(t.life)
+	reason := context.Cause(t.life)
+	t.session.end(reason)
+
+	return reason
 }
 
-// send passes a packet to the writer.
+// send passes a packet that does not belong to the session to the writer.
 //
 // Parameters:
 //   - next: the packet.
@@ -302,28 +328,15 @@ func (t *transport) send(next packet.Packet) error {
 		return context.Cause(t.life)
 	}
 
-	outgoing, err := packet.Append(t.outgoing, t.info.Version, next)
+	outgoing, err := t.terms.Append(t.outgoing, next)
 	if err != nil {
 		return err //nolint:wrapcheck // The error names the packet.
 	}
 
-	size := int64(len(outgoing) - len(t.outgoing))
-	if limit := t.info.MaximumPacketSize; limit != 0 && size > int64(limit) {
-		return fmt.Errorf("%w: %s of %d bytes for a broker that accepts %d", ErrTooLarge, next.Type(), size, limit)
-	}
-
 	t.outgoing = outgoing
-	t.wakeWriter()
+	notify(t.session.wake)
 
 	return nil
-}
-
-// wakeWriter tells the writer that there is something to write. It never blocks.
-func (t *transport) wakeWriter() {
-	select {
-	case t.wake <- struct{}{}:
-	default:
-	}
 }
 
 // write writes the packets of the client until the end of the connection.
@@ -334,7 +347,7 @@ func (t *transport) write() {
 	)
 
 	for !last {
-		<-t.wake
+		<-t.session.wake
 
 		batch, last = t.collect(batch)
 		if len(batch) == 0 {
@@ -352,6 +365,10 @@ func (t *transport) write() {
 
 			return
 		}
+
+		t.session.wrote()
+
+		batch = spare(batch)
 	}
 }
 
@@ -366,4 +383,20 @@ func (t *transport) wrote(failure error) {
 	t.keepAlive.wrote(t.stream.now())
 
 	t.failure = failure
+}
+
+// spare returns the memory of a batch that is written, for the next one.
+//
+// Parameters:
+//   - batch: the batch.
+//
+// Returns:
+//   - []byte: the memory, or nil after a large packet. That would otherwise hold its memory for as long as
+//     the connection is idle.
+func spare(batch []byte) []byte {
+	if cap(batch) > spareSize {
+		return nil
+	}
+
+	return batch[:0]
 }

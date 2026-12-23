@@ -97,7 +97,7 @@ func TestResendRefused(t *testing.T) {
 			rig := connected(t, func(*Terms) {})
 			retained := message("abcdef", packet.ExactlyOnce, 0)
 			retained.Retain = true
-			sent := rig.Publish(retained, rig.now)
+			sent := rig.queue(retained)
 
 			rig.next()
 			test.change(&rig.terms)
@@ -169,19 +169,22 @@ func TestQueueLimit(t *testing.T) {
 	rig.outbox.limit = 2 * Size(message("a", packet.AtMostOnce, 0))
 
 	first := rig.publish("a", packet.AtMostOnce)
-	assert.NotNil(t, first)
-	assert.NotNil(t, rig.publish("b", packet.AtMostOnce))
-	assert.Nil(t, rig.publish("c", packet.AtMostOnce))
+	rig.publish("b", packet.AtMostOnce)
+
+	_, err := rig.Publish(message("c", packet.AtMostOnce, 0), rig.now)
+	require.ErrorIs(t, err, ErrFull)
 
 	rig.Abandon(first, errStub)
-	assert.NotNil(t, rig.publish("c", packet.AtMostOnce))
+	rig.publish("c", packet.AtMostOnce)
 
 	rig.begin()
 	rig.next()
 
 	large := &packet.Publish{Topic: "a", Payload: make([]byte, 1000)}
-	assert.NotNil(t, rig.Publish(large, rig.now))
-	assert.Nil(t, rig.publish("d", packet.AtMostOnce))
+	rig.queue(large)
+
+	_, err = rig.Publish(message("d", packet.AtMostOnce, 0), rig.now)
+	require.ErrorIs(t, err, ErrFull)
 }
 
 // TestLostSession proves that a message is not sent again when the broker has lost the session. The caller
@@ -297,4 +300,22 @@ func TestClose(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCloseDuringAWrite proves that a message at QoS 0 does not wait for the end of its write once the
+// session is closed.
+func TestCloseDuringAWrite(t *testing.T) {
+	t.Parallel()
+
+	rig := connected(t, func(*Terms) {})
+	written := rig.publish("a", packet.AtMostOnce)
+
+	_, _, err := rig.Next(nil, rig.now)
+	require.NoError(t, err)
+
+	rig.Close(errStub)
+	assertFailed(t, written, errStub, ErrUnconfirmed)
+
+	rig.Wrote()
+	rig.End(errStub)
 }

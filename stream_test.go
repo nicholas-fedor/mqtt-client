@@ -4,6 +4,7 @@
 package mqtt
 
 import (
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -62,7 +63,9 @@ func TestStreamLastWords(t *testing.T) {
 		version Version
 	}{
 		{unexpectedf("packet"), "protocol error", disconnect(0x82), V5},
+		{fmt.Errorf("lost: %w", packet.ErrTopicAlias), "topic alias", disconnect(0x94), V5},
 		{new(exchanger).failure(errStub), "authentication", disconnect(0x80), V5},
+		{new(exchanger).failure(packet.ErrTooLarge), "authentication with another code", disconnect(0x80), V5},
 		{unexpectedf("packet"), "3.1.1", nil, V311},
 		{errHungUp, "lost connection", nil, V5},
 		{newReasonError(packet.TypeDisconnect, packet.NotAuthorized, "", nil), "refusal", nil, V5},

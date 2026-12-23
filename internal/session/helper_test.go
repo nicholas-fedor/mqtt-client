@@ -164,7 +164,19 @@ func (r *rig) handle(received ...packet.Packet) {
 
 // publish queues a message with its topic as the payload.
 func (r *rig) publish(topic string, qos packet.QoS) *Message {
-	return r.Publish(message(topic, qos, 0), r.now)
+	r.t.Helper()
+
+	return r.queue(message(topic, qos, 0))
+}
+
+// queue queues a message.
+func (r *rig) queue(publish *packet.Publish) *Message {
+	r.t.Helper()
+
+	queued, err := r.Publish(publish, r.now)
+	require.NoError(r.t, err)
+
+	return queued
 }
 
 // message returns a PUBLISH packet with its topic as the payload.
@@ -210,6 +222,7 @@ func assertDelivered(t *testing.T, message *Message) {
 	t.Helper()
 	require.True(t, isDone(message.Done()), "no outcome")
 	require.NoError(t, message.Outcome().Err)
+	assert.Nil(t, message.publish, "a message that is delivered holds no payload")
 }
 
 // assertFailed checks that a message failed for all of the given reasons.

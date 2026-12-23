@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -58,4 +59,28 @@ func TestNewConnection(t *testing.T) {
 			assert.Equal(t, test.want, newConnection(connect, test.answer))
 		})
 	}
+}
+
+// TestConnectionTerms proves what the session learns about a connection.
+func TestConnectionTerms(t *testing.T) {
+	t.Parallel()
+
+	limited := Connection{
+		ClientID: "c", MaximumPacketSize: 1, ReceiveMaximum: 2, TopicAliasMaximum: 3, MaximumQoS: AtLeastOnce, Version: V5,
+		SessionPresent: true,
+	}
+
+	assert.Equal(t, session.Terms{
+		ClientID: "c", MaximumPacketSize: 1, SendMaximum: 2, SendAliases: 3, MaximumQoS: AtLeastOnce, Version: V5,
+		Lasting: true, Present: true,
+	}, limited.terms(new(packet.Connect), 4))
+	assert.Equal(t, uint16(2), limited.terms(new(packet.Connect), 2).SendAliases)
+
+	open := Connection{
+		RetainAvailable: true, WildcardSubscriptions: true, SubscriptionIdentifiers: true, SharedSubscriptions: true,
+	}
+
+	assert.Equal(t, session.Terms{
+		Retain: true, Wildcards: true, Identifiers: true, Shared: true,
+	}, open.terms(&packet.Connect{CleanStart: true}, 1))
 }

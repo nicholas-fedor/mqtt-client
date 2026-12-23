@@ -69,11 +69,12 @@ func (o *outbox) abandon(message *Message, reason error) Outcome {
 //   - now: the time.
 //
 // Returns:
-//   - *Message: the message, or nil when the queue is full. An empty queue takes a message of any size.
-func (o *outbox) add(publish *packet.Publish, now time.Time) *Message {
+//   - *Message: the message.
+//   - error: an [ErrFull], or nil. An empty queue takes a message of any size.
+func (o *outbox) add(publish *packet.Publish, now time.Time) (*Message, error) {
 	size := Size(publish)
 	if o.waiting.first != nil && o.waiting.size+size > o.limit {
-		return nil
+		return nil, ErrFull
 	}
 
 	message := &Message{
@@ -88,7 +89,7 @@ func (o *outbox) add(publish *packet.Publish, now time.Time) *Message {
 
 	o.waiting.push(message)
 
-	return message
+	return message, nil
 }
 
 // begin starts a connection. The messages that were sent before are sent again.
@@ -110,6 +111,8 @@ func (o *outbox) begin() {
 // Parameters:
 //   - reason: the reason.
 func (o *outbox) close(reason error) {
+	o.failWritten(reason)
+
 	for message := o.waiting.first; message != nil; message = o.waiting.first {
 		o.waiting.remove(message)
 		o.fail(message, reason)
@@ -134,11 +137,8 @@ func (o *outbox) close(reason error) {
 // Parameters:
 //   - reason: why it ended.
 func (o *outbox) end(reason error) {
-	for _, message := range o.written {
-		o.fail(message, reason)
-	}
+	o.failWritten(reason)
 
-	o.written = nil
 	o.resend = nil
 	o.active = 0
 
@@ -165,6 +165,18 @@ func (o *outbox) failSent(reason error) {
 	for _, message := range o.sent() {
 		o.fail(message, reason)
 	}
+}
+
+// failWritten ends the messages at QoS 0 of the batch that is being written.
+//
+// Parameters:
+//   - reason: the reason.
+func (o *outbox) failWritten(reason error) {
+	for _, message := range o.written {
+		o.fail(message, reason)
+	}
+
+	o.written = nil
 }
 
 // finish makes the outcome of a message known, and reports a failure that nobody waits for.
@@ -216,5 +228,7 @@ func (o *outbox) wrote() {
 		o.finish(message, message.outcome)
 	}
 
-	o.written = nil
+	clear(o.written)
+
+	o.written = o.written[:0]
 }

@@ -31,6 +31,9 @@ type Config struct {
 	// OnDisconnect is called after each connection has ended. The reason is nil when the application
 	// ended it.
 	OnDisconnect func(reason error)
+	// OnError is called with each error that no call returns, such as that of a message that nobody waits
+	// for anymore.
+	OnError func(err error)
 	// Authenticator carries out an enhanced authentication. Only 5.0 has it.
 	Authenticator Authenticator
 	// TLS turns on TLS. An empty configuration checks the certificate of the broker against the
@@ -57,9 +60,15 @@ type Config struct {
 	// PingTimeout is how long the client waits for a broker that does not react before it gives up the
 	// connection. The default is 10 seconds.
 	PingTimeout time.Duration
+	// MaximumQueueSize limits the memory of the messages that wait to be sent, in bytes. While the queue is
+	// full, a call that publishes waits for room. The default is 64 MiB.
+	MaximumQueueSize int
 	// MaximumPacketSize is the largest packet that the client accepts, in bytes. The default is no
 	// limit. A larger packet ends the connection. On 3.1.1 the broker does not learn the limit.
 	MaximumPacketSize uint32
+	// OutboundTopicAliases is how many topics the client replaces by a number after their first message. The
+	// broker can allow fewer, and 3.1.1 has none. The default is 0.
+	OutboundTopicAliases uint16
 	// Version is the only version to use. Without one the client tries 5.0 and then, when the broker
 	// refuses that version, 3.1.1.
 	Version Version
@@ -88,6 +97,7 @@ const (
 	defaultKeepAlive      = 60 * time.Second
 	defaultConnectTimeout = 30 * time.Second
 	defaultPingTimeout    = 10 * time.Second
+	defaultQueueSize      = 64 << 20
 )
 
 // maxKeepAlive is the longest keep alive that a CONNECT packet can hold.
@@ -103,11 +113,19 @@ func (c *Config) checkOptions() error {
 		return fmt.Errorf("%w: both Credentials and a user name or password", ErrConfig)
 	case c.Authenticator != nil && c.Authenticator.Method() == "":
 		return fmt.Errorf("%w: authentication method without a name", ErrConfig)
-	case c.Will != nil && (c.Will.Delay < 0 || c.Will.Expiry < 0):
-		return fmt.Errorf("%w: negative delay or expiry of the will", ErrConfig)
-	default:
+	case c.MaximumQueueSize < 0:
+		return fmt.Errorf("%w: negative size of the queue", ErrConfig)
+	case c.Will == nil:
 		return nil
+	default:
 	}
+
+	err := c.Will.check()
+	if err != nil {
+		return fmt.Errorf("%w: will: %w", ErrConfig, err)
+	}
+
+	return nil
 }
 
 // defaultPort returns the port of an address that has none.
@@ -141,6 +159,8 @@ func (c *Config) prepare() error {
 	if err != nil {
 		return err
 	}
+
+	c.MaximumQueueSize = cmp.Or(c.MaximumQueueSize, defaultQueueSize)
 
 	version := c.versions(0)[0]
 	credentials := Credentials{Username: c.Username, Password: c.Password}

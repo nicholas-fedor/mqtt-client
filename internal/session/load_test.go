@@ -26,7 +26,7 @@ func TestLoad(t *testing.T) {
 		},
 	}
 
-	rig.Publish(publish, rig.now)
+	rig.queue(publish)
 	rig.next()
 
 	next := rig.restart()

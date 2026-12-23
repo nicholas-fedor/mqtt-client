@@ -5,8 +5,10 @@ package mqtt
 
 import (
 	"bytes"
+	"fmt"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -50,15 +52,29 @@ type Will struct {
 	Delay time.Duration
 }
 
-// clone returns a copy that shares no memory with the message.
-func (m *Message) clone() *Message {
-	message := *m
+// usualHeader is the number of bytes that most PUBLISH packets need besides their payload.
+const usualHeader = 128
 
-	message.Payload = bytes.Clone(m.Payload)
-	message.CorrelationData = bytes.Clone(m.CorrelationData)
-	message.UserProperties = slices.Clone(m.UserProperties)
+// check checks the rules that writing a packet does not check.
+//
+// Returns:
+//   - error: a [packet.ErrMalformed] that says what is wrong, or nil.
+func (m *Message) check() error {
+	switch {
+	case m.Expiry < 0:
+		return fmt.Errorf("%w: negative expiry", packet.ErrMalformed)
+	case m.UTF8 && !utf8.Valid(m.Payload):
+		return fmt.Errorf("%w: payload is not UTF-8", packet.ErrMalformed)
+	default:
+		return nil
+	}
+}
 
-	return &message
+// detach gives the message memory of its own.
+func (m *Message) detach() {
+	m.Payload = bytes.Clone(m.Payload)
+	m.CorrelationData = bytes.Clone(m.CorrelationData)
+	m.UserProperties = slices.Clone(m.UserProperties)
 }
 
 // properties returns the properties of the message.
@@ -87,4 +103,51 @@ func (m *Message) properties() *packet.Properties {
 	}
 
 	return properties
+}
+
+// publish checks the message and returns its PUBLISH packet. A mistake then does not wait for a connection.
+//
+// Parameters:
+//   - version: the version of the connection, as far as it is known.
+//
+// Returns:
+//   - *packet.Publish: the packet without a packet identifier. It shares memory with the message.
+//   - error: an error that says what is wrong, or nil.
+func (m *Message) publish(version Version) (*packet.Publish, error) {
+	err := m.check()
+	if err != nil {
+		return nil, fmt.Errorf("message for %s: %w", m.Topic, err)
+	}
+
+	publish := &packet.Publish{
+		Properties: m.properties(), Topic: m.Topic, Payload: nil, PacketID: 0, QoS: m.QoS, Duplicate: false,
+		Retain: m.Retain,
+	}
+
+	// The session chooses the packet identifier later, and the payload does not matter for the check.
+	if m.QoS != AtMostOnce {
+		publish.PacketID = 1
+	}
+
+	_, err = packet.Append(make([]byte, 0, usualHeader), version, publish)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The error names the packet.
+	}
+
+	publish.PacketID = 0
+	publish.Payload = m.Payload
+
+	return publish, nil
+}
+
+// check checks the rules that writing a packet does not check.
+//
+// Returns:
+//   - error: a [packet.ErrMalformed] that says what is wrong, or nil.
+func (w *Will) check() error {
+	if w.Delay < 0 {
+		return fmt.Errorf("%w: negative delay", packet.ErrMalformed)
+	}
+
+	return w.Message.check()
 }

@@ -28,6 +28,10 @@ This document explains how the client is built and why.
   - [After a Lost Connection](#after-a-lost-connection)
   - [After a Lost Session](#after-a-lost-session)
   - [Messages From the Broker](#messages-from-the-broker)
+- [Publishing](#publishing)
+  - [Mistakes and Refusals](#mistakes-and-refusals)
+  - [One Queue](#one-queue)
+  - [When a Call Gives Up](#when-a-call-gives-up)
 - [Session Files](#session-files)
   - [One Journal](#one-journal)
   - [Torn Writes and Damage](#torn-writes-and-damage)
@@ -141,6 +145,8 @@ The first reason for the end of a connection is the one that counts. What follow
 
 When the client ends a connection, the DISCONNECT packet is the last one. The client then waits up to a second for the broker to close. Closing first can reset the connection while the broker still sends, and the reset can destroy the packet before the broker reads it. The broker would then publish the will.
 
+When the application ends the connection, every call that waits fails at once. The acknowledgements that are ready still go out before the DISCONNECT packet, because the application has dealt with those messages. Messages that wait in the queue do not.
+
 When the broker breaks the protocol, 5.0 lets the client say so in the DISCONNECT packet. 3.1.1 has only the packet for a normal end, which would withdraw the will. The client then closes without one.
 
 ### Authenticating
@@ -186,6 +192,22 @@ A subscription has no such risk. The client asks for each one again before it se
 The broker can send a message again after a lost connection. At QoS 2 the client recognizes it by its packet identifier until the exchange is over, so the application gets it once. While the application still works on a message at QoS 1, the client recognizes its repetition too. The acknowledgement then goes to the new connection.
 
 A broker that sends more unacknowledged messages than Receive Maximum allows breaks the protocol, and the connection ends. That limit is what bounds the memory for them. Acknowledgements that the broker does not read are limited to 1 MiB.
+
+## Publishing
+
+### Mistakes and Refusals
+
+A message with a mistake, such as a wildcard in its topic, fails in the call. It does not wait for a connection first. Some reasons are not known until the client is connected. The broker can refuse retained messages, accept only small packets or have only 3.1.1. The client checks each message against the connection right before it writes the packet, and a message that does not fit fails there.
+
+### One Queue
+
+All messages go through one queue, also those at QoS 0. The queue has a limit in bytes, because the number of messages says little about their memory. When it is full, the next call waits for room. The calls get their turn in the order in which they came, so a small message does not overtake a large one that waits. An empty queue takes a message of any size.
+
+### When a Call Gives Up
+
+The end of the context takes a message out of the queue. A message that was sent cannot be taken back, since the broker may have it. The call then returns `ErrUnconfirmed`, and the exchange goes on without it. If the message fails later, nobody waits for the error, so it goes to `OnError`.
+
+A `Publication` differs in that its message never depends on a context. The end of a wait changes nothing for the message, and the outcome stays available.
 
 ## Session Files
 

@@ -31,6 +31,7 @@ func TestConfigDefaults(t *testing.T) {
 	assert.Equal(t, time.Minute, client.config.KeepAlive)
 	assert.Equal(t, 30*time.Second, client.config.ConnectTimeout)
 	assert.Equal(t, 10*time.Second, client.config.PingTimeout)
+	assert.Equal(t, 64<<20, client.config.MaximumQueueSize)
 }
 
 // TestConfigAddress proves that an address gets the default port when it has none.
@@ -104,6 +105,8 @@ func TestConfigRefused(t *testing.T) {
 		{"will at an unknown QoS", Config{Address: "b", Will: &Will{Topic: "t", QoS: 3}}},
 		{"negative delay of the will", Config{Address: "b", Will: &Will{Message: message, Delay: -1}}},
 		{"negative expiry of the will", Config{Address: "b", Will: &Will{Topic: "t", Expiry: -1}}},
+		{"payload of the will that is not UTF-8", Config{Address: "b", Will: &Will{Topic: "t", Payload: []byte{0xFF}, UTF8: true}}},
+		{"negative size of the queue", Config{Address: "b", MaximumQueueSize: -1}},
 		{"client identifier that is not UTF-8", Config{Address: "b", ClientID: "\xff"}},
 	}
 

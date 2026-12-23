@@ -105,3 +105,35 @@ func TestNextWithoutConnection(t *testing.T) {
 	assert.Equal(t, []byte{1}, sent)
 	assert.Empty(t, changes)
 }
+
+// TestAfterClose proves that nothing starts once the session is closed, and that what is stored stays for a
+// later client.
+func TestAfterClose(t *testing.T) {
+	t.Parallel()
+
+	rig := connected(t, func(*Terms) {})
+	delivery, err := rig.Receive(message("a", packet.ExactlyOnce, 1))
+	require.NoError(t, err)
+	require.NoError(t, rig.Acknowledge(delivery, packet.Success, ""))
+	rig.next()
+
+	next := rig.restart()
+	stored := keys(next.records)
+
+	next.Close(errStub)
+	next.begin()
+
+	_, err = next.Publish(message("b", packet.AtLeastOnce, 0), next.now)
+	require.ErrorIs(t, err, errStub)
+
+	for _, request := range []*Request{
+		next.Subscribe(subscribeTo(0, "a")), next.Unsubscribe(&packet.Unsubscribe{Filters: []string{"a"}}),
+	} {
+		require.True(t, isDone(request.Done()))
+		require.ErrorIs(t, request.Answer().Err, errStub)
+	}
+
+	next.End(errStub)
+	next.expect()
+	assert.Equal(t, stored, keys(next.records))
+}

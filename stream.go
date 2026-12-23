@@ -5,7 +5,6 @@ package mqtt
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"sync/atomic"
@@ -84,32 +83,34 @@ func (s *stream) lastArrival() time.Duration {
 //   - []byte: the bytes of the packet. There are none when the broker need not know the reason, or when
 //     the version has no packet for it.
 func (s *stream) lastWords(reason error) []byte {
-	reported, ok := errors.AsType[*reportedError](reason)
-	if !ok {
+	code := packet.CodeOf(reason)
+
+	reported, chosen := errors.AsType[*reportedError](reason)
+	if chosen {
+		code = reported.code
+	} else if code == packet.UnspecifiedError {
 		return nil
 	}
 
-	return farewell(s.version, reported.code)
+	return farewell(s.version, code)
 }
 
 // next reads the next packet.
 //
 // Returns:
 //   - packet.Packet: the packet.
-//   - error: the error of the connection, or a [reportedError] when the broker broke a rule.
+//   - error: the error of the connection, an error of the packet package when the broker broke a rule, or nil.
 func (s *stream) next() (packet.Packet, error) { //nolint:ireturn // Only the first byte tells the type.
 	received, err := s.reader.Read()
-
-	switch code := packet.CodeOf(err); {
-	case err == nil:
-		return received, nil
-	case errors.Is(err, io.EOF):
+	if errors.Is(err, io.EOF) {
 		return nil, errHungUp
-	case code != packet.UnspecifiedError:
-		return nil, &reportedError{err: err, code: code}
-	default:
-		return nil, fmt.Errorf("connection failed: %w", err)
 	}
+
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The error says that it comes from reading.
+	}
+
+	return received, nil
 }
 
 // now returns the time.

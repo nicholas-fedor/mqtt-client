@@ -244,10 +244,7 @@ func TestClientConnectTwice(t *testing.T) {
 		broker.Send(wire.Packet(0x20, []byte{0, 0x87}, wire.Properties()))
 		assertReason(t, packet.NotAuthorized, <-first)
 
-		broker = network.Accept()
-		broker.Receive()
-		broker.Send(accepted)
-		require.NoError(t, <-second)
+		accept(t, network, second, accepted)
 	})
 }
 

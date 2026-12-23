@@ -281,7 +281,8 @@ func (c *cancelingAuthenticator) Finish(context.Context, []byte) error {
 	return nil
 }
 
-// TestConnectOverTCP proves that the client connects without a dial function.
+// TestConnectOverTCP proves that the client connects over TCP without a dial function [MQTT-4.2.0-1] in 5.0
+// and [MQTT-7.1.2-1] in 3.1.1.
 func TestConnectOverTCP(t *testing.T) {
 	t.Parallel()
 

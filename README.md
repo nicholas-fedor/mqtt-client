@@ -98,6 +98,8 @@ if err != nil {
 result, err := publication.Wait(ctx)
 ```
 
+Up to 64 MiB of messages can wait to be sent. A further call waits for room. `MaximumQueueSize` sets another limit.
+
 A call made without a connection waits for one. When its context ends first, the message is withdrawn, unless it was already sent.
 
 A message that was sent but not acknowledged can fail in several ways. Its error always matches `mqtt.ErrUnconfirmed`, since the broker may have the message. It also matches the reason, such as `context.DeadlineExceeded` or `mqtt.ErrSessionLost`.

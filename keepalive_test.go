@@ -266,10 +266,8 @@ func TestKeepAliveSlowWrite(t *testing.T) {
 		client, _ := opened(t, config, accepted)
 		begin := time.Now()
 
-		client.transport.mu.Lock()
-		client.transport.outgoing = wire.Packet(0x30, make([]byte, 40*slowestRate-5))
-		client.transport.wakeWriter()
-		client.transport.mu.Unlock()
+		_, err := client.PublishAsync(t.Context(), Message{Topic: "t", Payload: make([]byte, 40*slowestRate-9)})
+		require.NoError(t, err)
 
 		<-client.Done()
 		assert.InDelta(t, 44, time.Since(begin).Seconds(), 0.01)

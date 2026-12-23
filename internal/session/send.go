@@ -155,6 +155,11 @@ func (o *outbox) next() *Message {
 // Returns:
 //   - error: an error that says why the message cannot be stored, or nil.
 func (o *outbox) save(message *Message, reached stage) error {
+	// Most sessions are not stored, and then even the key is a waste.
+	if !o.link.durable() {
+		return nil
+	}
+
 	var err error
 
 	o.link.save(messageKey(message.id), func(record []byte) []byte {

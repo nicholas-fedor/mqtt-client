@@ -105,7 +105,7 @@ func TestSendRefused(t *testing.T) {
 			t.Parallel()
 
 			rig := connected(t, test.change)
-			refused := rig.Publish(test.publish, rig.now)
+			refused := rig.queue(test.publish)
 
 			rig.publish("b", packet.AtMostOnce)
 			rig.expect(message("b", packet.AtMostOnce, 0))
@@ -172,7 +172,7 @@ func TestSendBatches(t *testing.T) {
 	for range 3 {
 		publish := message("a", packet.AtMostOnce, 0)
 		publish.Payload = bytes.Repeat([]byte{1}, batchSize/2)
-		rig.Publish(publish, rig.now)
+		rig.queue(publish)
 	}
 
 	assert.Len(t, rig.next(), 2)
@@ -198,7 +198,7 @@ func TestSendUnstorable(t *testing.T) {
 	publish := message("a", packet.AtLeastOnce, 0)
 	publish.Payload = make([]byte, maxLength-fields311)
 
-	large := rig.Publish(publish, rig.now)
+	large := rig.queue(publish)
 	rig.expect()
 	assertFailed(t, large, packet.ErrTooLarge)
 	assert.Zero(t, rig.outbox.identifiers.count)

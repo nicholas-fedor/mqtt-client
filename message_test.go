@@ -7,25 +7,64 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// TestMessageClone proves that a copy shares no memory with the message.
-func TestMessageClone(t *testing.T) {
+// TestMessageDetach proves that a copy of a message then shares no memory with it.
+func TestMessageDetach(t *testing.T) {
 	t.Parallel()
 
 	message := Message{
 		Topic: "t", Payload: []byte("p"), CorrelationData: []byte("c"), UserProperties: []UserProperty{{Key: "k", Value: "v"}},
 	}
-	clone := message.clone()
-	assert.Equal(t, &message, clone)
+	clone := message
+	clone.detach()
+	assert.Equal(t, message, clone)
 
 	message.Payload[0], message.CorrelationData[0], message.UserProperties[0].Key = 'x', 'x', "x"
 
 	assert.Equal(t, "p", string(clone.Payload))
 	assert.Equal(t, "c", string(clone.CorrelationData))
 	assert.Equal(t, "k", clone.UserProperties[0].Key)
+}
+
+// TestMessagePublish proves which messages are refused before they wait for a connection.
+func TestMessagePublish(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		want    error
+		name    string
+		message Message
+		version Version
+	}{
+		{nil, "plain", Message{Topic: "t", Payload: []byte{0xFF}}, V5},
+		{nil, "plain in 3.1.1", Message{Topic: "t", QoS: ExactlyOnce, Retain: true}, V311},
+		{nil, "text", Message{Topic: "t", Payload: []byte("ä"), UTF8: true, QoS: AtLeastOnce}, V5},
+		{packet.ErrProtocol, "no topic", Message{}, V5},
+		{packet.ErrMalformed, "wildcard", Message{Topic: "a/#"}, V5},
+		{packet.ErrMalformed, "unknown QoS", Message{Topic: "t", QoS: 3}, V5},
+		{packet.ErrMalformed, "negative expiry", Message{Topic: "t", Expiry: -1}, V5},
+		{packet.ErrMalformed, "payload that is not UTF-8", Message{Topic: "t", Payload: []byte{0xFF}, UTF8: true}, V5},
+		{packet.ErrMalformed, "response topic with a wildcard", Message{Topic: "t", ResponseTopic: "+"}, V5},
+		{ErrUnsupported, "expiry in 3.1.1", Message{Topic: "t", Expiry: 1}, V311},
+		{ErrUnsupported, "text in 3.1.1", Message{Topic: "t", UTF8: true}, V311},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			publish, err := test.message.publish(test.version)
+			require.ErrorIs(t, err, test.want)
+
+			if err == nil {
+				assert.Zero(t, publish.PacketID)
+				assert.Equal(t, test.message.Payload, publish.Payload)
+			}
+		})
+	}
 }
 
 // TestMessageProperties proves that each field of a message becomes its property.

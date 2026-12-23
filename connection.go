@@ -8,6 +8,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -79,6 +80,24 @@ func newConnection(connect *packet.Connect, answer *packet.ConnAck) Connection {
 		WildcardSubscriptions:   valueOr(properties.WildcardSubscriptionAvailable, true),
 		SubscriptionIdentifiers: connect.Version == V5 && valueOr(properties.SubscriptionIdentifiersAvailable, true),
 		SharedSubscriptions:     valueOr(properties.SharedSubscriptionAvailable, true),
+	}
+}
+
+// terms returns what the session has to know about the connection.
+//
+// Parameters:
+//   - connect: the CONNECT packet of the client.
+//   - aliases: how many topic aliases the client wants to send.
+//
+// Returns:
+//   - session.Terms: the terms.
+func (c *Connection) terms(connect *packet.Connect, aliases uint16) session.Terms {
+	return session.Terms{
+		ClientID: c.ClientID, MaximumPacketSize: c.MaximumPacketSize, SendMaximum: c.ReceiveMaximum,
+		SendAliases: min(aliases, c.TopicAliasMaximum), ReceiveMaximum: 0, ReceiveAliases: 0,
+		MaximumQoS: c.MaximumQoS, Version: c.Version, Lasting: !connect.CleanStart, Present: c.SessionPresent,
+		Retain: c.RetainAvailable, Wildcards: c.WildcardSubscriptions, Identifiers: c.SubscriptionIdentifiers,
+		Shared: c.SharedSubscriptions,
 	}
 }
 

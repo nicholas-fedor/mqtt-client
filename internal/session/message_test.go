@@ -83,7 +83,7 @@ func TestMessageExpiry(t *testing.T) {
 		return publish
 	}
 
-	sent := rig.Publish(expiring("a"), rig.now)
+	sent := rig.queue(expiring("a"))
 	rig.now = rig.now.Add(2500 * time.Millisecond)
 
 	packets := rig.next()
@@ -95,7 +95,7 @@ func TestMessageExpiry(t *testing.T) {
 	assert.Equal(t, "x", publish.Properties.ContentType)
 	assert.Equal(t, uint32(10), *sent.publish.Properties.MessageExpiryInterval)
 
-	expired := rig.Publish(expiring("b"), rig.now)
+	expired := rig.queue(expiring("b"))
 	rig.now = rig.now.Add(10 * time.Second)
 	assert.Empty(t, rig.next())
 	assertFailed(t, expired, ErrExpired)

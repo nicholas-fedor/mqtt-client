@@ -21,6 +21,8 @@ type Session struct {
 	requests *requests
 	// inbox holds the messages from the broker.
 	inbox *inbox
+	// closed is the reason why the session is closed for good, or nil.
+	closed error
 	// clientID is the client identifier of a lasting session, or empty.
 	clientID string
 }
@@ -55,7 +57,7 @@ func New(hooks Hooks, limit int, stored bool) *Session {
 		inbox: &inbox{
 			link: link, deliveries: map[uint16]*Delivery{}, unanswered: [2][]*Delivery{}, topics: nil, active: 0,
 		},
-		clientID: "",
+		closed: nil, clientID: "",
 	}
 }
 
@@ -94,11 +96,15 @@ func (s *Session) Acknowledge(delivery *Delivery, code packet.ReasonCode, reason
 	return s.inbox.acknowledge(delivery, code, reason)
 }
 
-// Begin starts a connection.
+// Begin starts a connection. It has no effect once the session is closed.
 //
 // Parameters:
 //   - terms: the terms of the connection.
 func (s *Session) Begin(terms Terms) {
+	if s.closed != nil {
+		return
+	}
+
 	s.link.begin(terms)
 
 	s.clientID = ""
@@ -136,20 +142,26 @@ func (s *Session) ClientID() string {
 	return s.clientID
 }
 
-// Close ends every wait for good. What is stored stays, so that a later client can go on with it.
+// Close ends every wait for good, and later calls fail at once. What is stored stays, so that a later client
+// can go on with it. A connection that is open can still carry the acknowledgements.
 //
 // Parameters:
 //   - reason: the reason.
 func (s *Session) Close(reason error) {
+	s.closed = reason
 	s.outbox.close(reason)
 	s.requests.close(reason)
 }
 
-// End ends the connection.
+// End ends the connection, if there is one.
 //
 // Parameters:
 //   - reason: why it ended.
 func (s *Session) End(reason error) {
+	if !s.link.open {
+		return
+	}
+
 	s.link.end()
 	s.outbox.end(reason)
 	s.requests.end()
@@ -232,8 +244,14 @@ func (s *Session) Next(dst []byte, now time.Time) ([]byte, Changes, error) {
 //   - now: the time.
 //
 // Returns:
-//   - *Message: the message, or nil when the queue is full. An empty queue takes a message of any size.
-func (s *Session) Publish(publish *packet.Publish, now time.Time) *Message {
+//   - *Message: the message.
+//   - error: an [ErrFull], the reason why the session is closed, or nil. An empty queue takes a message of
+//     any size.
+func (s *Session) Publish(publish *packet.Publish, now time.Time) (*Message, error) {
+	if s.closed != nil {
+		return nil, s.closed
+	}
+
 	return s.outbox.add(publish, now)
 }
 
@@ -291,9 +309,9 @@ func (s *Session) Restore(changes Changes) {
 //   - subscribe: the packet without a packet identifier. Nobody can change it from now on.
 //
 // Returns:
-//   - *Request: the request.
+//   - *Request: the request. It has failed already when the session is closed.
 func (s *Session) Subscribe(subscribe *packet.Subscribe) *Request {
-	return s.requests.add(subscribe, nil)
+	return s.request(subscribe, nil)
 }
 
 // Unsubscribe asks the broker to end subscriptions.
@@ -302,9 +320,9 @@ func (s *Session) Subscribe(subscribe *packet.Subscribe) *Request {
 //   - unsubscribe: the packet without a packet identifier. Nobody can change it from now on.
 //
 // Returns:
-//   - *Request: the request.
+//   - *Request: the request. It has failed already when the session is closed.
 func (s *Session) Unsubscribe(unsubscribe *packet.Unsubscribe) *Request {
-	return s.requests.add(nil, unsubscribe)
+	return s.request(nil, unsubscribe)
 }
 
 // Wrote notes that the packets of the last [Session.Next] are written.
@@ -319,4 +337,22 @@ func (s *Session) Wrote() {
 func (s *Session) lose(reason error) {
 	s.outbox.failSent(reason)
 	s.inbox.clear()
+}
+
+// request makes a request to the broker.
+//
+// Parameters:
+//   - subscribe: the packet for new subscriptions, or nil.
+//   - unsubscribe: the packet to end subscriptions, or nil.
+//
+// Returns:
+//   - *Request: the request.
+func (s *Session) request(subscribe *packet.Subscribe, unsubscribe *packet.Unsubscribe) *Request {
+	request := s.requests.add(subscribe, unsubscribe)
+
+	if s.closed != nil {
+		s.requests.close(s.closed)
+	}
+
+	return request
 }

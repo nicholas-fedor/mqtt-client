@@ -16,3 +16,10 @@ These are the sources behind the client. [Provenance](provenance.md) says which 
 | Name | Source | Role |
 | --- | --- | --- |
 | Eclipse Mosquitto | <https://github.com/eclipse-mosquitto/mosquitto> | How a broker refuses a protocol version |
+
+## Operating Systems
+
+| Name | Document | Role |
+| --- | --- | --- |
+| Linux manual pages | `fsync(2)` <https://man7.org/linux/man-pages/man2/fsync.2.html>, `rename(2)` <https://man7.org/linux/man-pages/man2/rename.2.html> and `flock(2)` <https://man7.org/linux/man-pages/man2/flock.2.html> | How a file reaches the disk, replaces another one and is locked |
+| `CreateFile` | "CreateFileW function (fileapi.h)", Microsoft. <https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew> | How a file is opened for one program only |

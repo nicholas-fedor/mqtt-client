@@ -29,11 +29,27 @@ func (t turn) pass() {
 // Returns:
 //   - error: the cause of the end of the context, or nil. The caller then has to pass the turn on.
 func (t turn) take(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+
 	select {
 	case t <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return context.Cause(ctx)
+	}
+}
+
+// notify puts a signal into a channel with room for one. It never blocks, and a signal that nobody has taken
+// yet stands for this one too.
+//
+// Parameters:
+//   - signal: the channel.
+func notify(signal chan<- struct{}) {
+	select {
+	case signal <- struct{}{}:
+	default:
 	}
 }
 

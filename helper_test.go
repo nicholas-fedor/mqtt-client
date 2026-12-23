@@ -123,17 +123,46 @@ func opened(t *testing.T, config Config, answer []byte) (*Client, *wire.Broker) 
 	t.Helper()
 
 	client, network, result := connecting(t, config)
+
+	return client, accept(t, network, result, answer)
+}
+
+// accept returns the broker that accepts the client with the CONNACK packet. The result is that of the call
+// of Connect.
+func accept(t *testing.T, network *wire.Network, result <-chan error, answer []byte) *wire.Broker {
+	t.Helper()
+
 	broker := network.Accept()
 	broker.Receive()
 	broker.Send(answer)
 	require.NoError(t, <-result)
 
-	return client, broker
+	return broker
+}
+
+// acceptedIn returns the bytes of a CONNACK packet without properties that accepts the client.
+func acceptedIn(version Version) []byte {
+	if version == V311 {
+		return accepted311
+	}
+
+	return accepted
 }
 
 // acceptedWith returns the bytes of a CONNACK packet that accepts the client with properties.
 func acceptedWith(properties ...[]byte) []byte {
 	return wire.Packet(0x20, []byte{0, 0}, wire.Properties(properties...))
+}
+
+// published returns the bytes of a 5.0 PUBLISH packet. The first byte holds the flags, and a packet
+// identifier of 0 stands for none.
+func published(first byte, topic string, id int, payload string, properties ...[]byte) []byte {
+	var identifier []byte
+	if id != 0 {
+		identifier = wire.U16(id)
+	}
+
+	return wire.Packet(first, wire.Data(topic), identifier, wire.Properties(properties...), []byte(payload))
 }
 
 // start makes a call in a goroutine and returns its result later.

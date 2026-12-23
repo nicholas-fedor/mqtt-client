@@ -16,7 +16,7 @@ type Message struct {
 	// expires is when the message expires, or the zero time.
 	expires time.Time
 	// publish is the message without a packet identifier. Nobody changes it. After the PUBREC packet only
-	// the topic is left.
+	// the topic is left, and once the outcome is known it is nil.
 	publish *packet.Publish
 	// done is closed when the outcome is known.
 	done chan struct{}
@@ -83,6 +83,9 @@ var (
 	ErrExpired = errors.New("message expired")
 )
 
+// ErrFull reports that the queue has no room for another message.
+var ErrFull = errors.New("queue is full")
+
 // Size returns the memory that a message takes while it waits.
 //
 // Parameters:
@@ -142,6 +145,9 @@ func (m *Message) failure(reason error) Outcome {
 func (m *Message) finish(outcome Outcome) {
 	m.outcome = outcome
 	m.stage = stageDone
+	// The application can keep the message for its outcome, and the payload would stay with it.
+	m.publish = nil
+
 	close(m.done)
 }
 
