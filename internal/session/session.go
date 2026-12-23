@@ -39,7 +39,7 @@ type Session struct {
 func New(hooks Hooks, limit int, stored bool) *Session {
 	link := &link{
 		failure: nil, changes: nil, keys: map[string]struct{}{}, answers: nil,
-		terms: Terms{}, open: false, stored: stored, //nolint:exhaustruct // There is no connection yet.
+		terms: Terms{}, open: false, stored: stored,
 	}
 	identifiers := &identifiers{used: [1024]uint64{}, count: 0, last: 0}
 

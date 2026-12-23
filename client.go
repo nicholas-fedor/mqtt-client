@@ -138,7 +138,7 @@ func (c *Client) Connect(ctx context.Context) error {
 func (c *Client) Connection() (Connection, bool) {
 	transport, err := c.current()
 	if err != nil {
-		return Connection{}, false //nolint:exhaustruct // There is nothing to describe.
+		return Connection{}, false
 	}
 
 	return transport.info, true

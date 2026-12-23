@@ -141,8 +141,7 @@ func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*handshake
 
 	opening := &handshake{
 		stream: newStream(conn, connect.Version, o.config.MaximumPacketSize), exchanger: o.exchanger, connect: connect,
-		info:    Connection{}, //nolint:exhaustruct // The broker has not answered yet.
-		writing: newTurn(), requested: false, ended: false,
+		info: Connection{}, writing: newTurn(), requested: false, ended: false,
 	}
 
 	err = opening.run(ctx, request)
