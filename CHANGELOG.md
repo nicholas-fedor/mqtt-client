@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- **agents:** Require pull requests for changes to main by @nicholas-fedor
 - Describe the client in its package documentation by @nicholas-fedor
 - Remove line breaks inside sentences by @nicholas-fedor
 
@@ -44,8 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### New Contributors
 
-- @renovate[bot] made their first contribution in [#2](https://github.com/nicholas-fedor/mqtt-client/pull/2)
 - @nicholas-fedor made their first contribution
+- @github-actions[bot] made their first contribution in [#4](https://github.com/nicholas-fedor/mqtt-client/pull/4)
+- @renovate[bot] made their first contribution in [#2](https://github.com/nicholas-fedor/mqtt-client/pull/2)
 
 ## Compare Releases
 
