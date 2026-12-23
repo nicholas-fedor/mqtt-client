@@ -37,6 +37,7 @@ jobs:
         # Go commands stop at the edge of a module.
         module:
           - .
+          - internal/interop
           - websocket
     permissions:
       contents: read # For checking out the code

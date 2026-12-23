@@ -27,6 +27,12 @@
       "semanticCommitType": "chore"
     },
     {
+      "description": "Leave out the modules of this repository, which replace directives point at",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/nicholas-fedor/mqtt-client{/,}**"],
+      "enabled": false
+    },
+    {
       "description": "Automerge non-major updates",
       "matchUpdateTypes": ["minor", "patch", "digest"],
       "automerge": true

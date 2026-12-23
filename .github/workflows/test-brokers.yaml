@@ -1,0 +1,58 @@
+---
+name: Run Tests Against Brokers
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches:
+      - main
+    paths:
+      - "**.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - internal/interop/**
+  pull_request:
+    paths:
+      - "**.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - internal/interop/**
+
+permissions:
+  contents: read # Set default read-only permissions
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  brokers:
+    name: Run Tests Against Brokers
+    runs-on: ubuntu-latest
+    steps:
+      - name: Harden the Runner (Step Security)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Two files give this job a cache of its own. The lint job uses the first one alone and builds without -race.
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: true
+          cache-dependency-path: |
+            internal/interop/go.sum
+            go.sum
+          go-version-file: go.mod
+
+      # Go caches the result of a test and does not see that this one depends on compose.yaml. -count=1 runs it anyway.
+      - name: Run Tests
+        working-directory: internal/interop
+        env:
+          MQTT_CLIENT_COMPOSE: docker compose
+        run: go test -race -count=1 -timeout 5m -v ./...

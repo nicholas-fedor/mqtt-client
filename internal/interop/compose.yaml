@@ -1,0 +1,26 @@
+# The brokers of the tests. Each one listens on this machine only.
+name: mqtt-client-interop
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+    ports:
+      - 127.0.0.1:18831:1883
+      - 127.0.0.1:18832:8083
+    volumes:
+      - ./testdata/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  emqx:
+    image: emqx/emqx:6.3.3@sha256:54778dba62a5cbcb03ca381c9bceb3d8a87cab9e3da155ed3607d994454df900
+    ports:
+      - 127.0.0.1:18841:1883
+      - 127.0.0.1:18842:8083
+
+  nats:
+    image: nats:2.15.4@sha256:a12897667ebef56d372cf2d3cc18bdea3491c1af362e641e28668f71e83fe23d
+    command: ["-c", "/etc/nats/nats.conf"]
+    ports:
+      - 127.0.0.1:18851:1883
+      - 127.0.0.1:18852:8083
+    volumes:
+      - ./testdata/nats.conf:/etc/nats/nats.conf:ro

@@ -67,6 +67,8 @@ tasks:
         cmd: |
           cd "{{.ITEM}}"
           go test {{.RACE}} -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+          # A module that only holds tests has nothing to cover.
+          grep -q '\.go:' coverage.out || exit 0
           go tool cover -func=coverage.out \
             | awk -v module="{{.ITEM}}" -v min={{.COVERAGE_MIN}} '/^total:/ { gsub(/%/, "", $3);
                 if ($3 + 0 < min + 0) {
@@ -74,6 +76,12 @@ tasks:
                   exit 1
                 }
                 printf "%s: coverage %.1f%% meets the %s%% gate\n", module, $3, min }'
+
+  test:brokers:
+    desc: "Test the client against brokers in containers"
+    dir: internal/interop
+    cmds:
+      - MQTT_CLIENT_COMPOSE="${MQTT_CLIENT_COMPOSE:-docker compose}" go test {{.RACE}} -count=1 ./...
 
   lint:
     desc: "Check every go.mod is tidy, then run golangci-lint and betteralign"

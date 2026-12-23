@@ -53,13 +53,14 @@ Every change must pass `task check`. It runs these tasks in order:
 5. `lint` checks that `go.mod` is tidy, then runs golangci-lint and betteralign. It must report 0 issues.
 6. `vuln` reports known vulnerabilities with govulncheck.
 
-CI runs the tests on Linux, macOS and Windows. It also runs golangci-lint, gosec and govulncheck. It has no coverage gate, so only `task check` runs the whole gate.
+CI runs the tests on Linux, macOS and Windows, and those against brokers on Linux. It also runs golangci-lint, gosec and govulncheck. It has no coverage gate, so only `task check` runs the whole gate.
 
 ## Other Tasks
 
 | Task | What it does |
 | --- | --- |
 | `task bench` | Runs the benchmarks with allocation counts |
+| `task test:brokers` | Tests the client against Mosquitto, EMQX and NATS in containers. It needs Docker Compose, or the command in `MQTT_CLIENT_COMPOSE` |
 | `task fuzz` | Runs each fuzz target for 30 seconds. `FUZZTIME=10m` sets another length |
 | `task update` | Updates every dependency to its latest release and tidies each `go.mod` |
 | `task clean` | Removes the coverage profiles |
@@ -68,6 +69,8 @@ CI runs the tests on Linux, macOS and Windows. It also runs golangci-lint, gosec
 
 The repository holds more than one Go module. The core module is at the root and depends on nothing but the standard library. A part that needs another dependency is a nested module with its own `go.mod`. Go commands stop at the edge of a module, so each task runs in every module. The CI workflows name the modules, so a new one is added to each of them.
 
+`internal/interop` is a module because its tests need both the client and the `websocket` module. It holds no production code, so it is never released and the security scans leave it out.
+
 ## Packages
 
 The public packages are `mqtt` at the root, `packet`, `filestore` and `websocket`. The [README](README.md#packages) lists them, and their package documentation describes them.
@@ -75,6 +78,7 @@ The public packages are `mqtt` at the root, `packet`, `filestore` and `websocket
 | Internal package | Role |
 | --- | --- |
 | `internal/session` | Holds the session state and hands out packet identifiers |
+| `internal/interop` | Tests against brokers in containers |
 | `internal/mqtttest` | A scripted broker for tests, with its own field definitions |
 
 ## Client Rules
@@ -134,9 +138,10 @@ Each production file has a white-box test file. A package can also have the othe
 - **Style:** tests are table-driven with `t.Run` and call `t.Parallel()` wherever it is safe. Every test, table and helper has a doc comment. testify's `require` makes fatal checks and `assert` the rest.
 - **Requirements:** a test that proves a requirement names its number, such as `MQTT-3.1.2-20`, in its doc comment or in the name of the case.
 - **Bytes:** tests of the client compare the bytes on the connection with those of `internal/mqtttest`. It does not use `packet`, so a mistake in one shows up against the other.
-- **Time:** tests that depend on time use `testing/synctest`. No test sleeps on the real clock.
+- **Time:** tests that depend on time use `testing/synctest`. Only the tests against brokers wait on the real clock.
 - **Fuzzing:** a crasher stays as a regression seed under the package's `testdata/fuzz/<FuzzName>/`.
-- **Network:** `go test` never leaves the machine.
+- **Network:** `go test` never leaves the machine. It skips the tests against brokers unless `MQTT_CLIENT_COMPOSE` is set.
+- **Brokers:** a scenario in `internal/interop` runs against every broker, in each version that the broker speaks. The images in its `compose.yaml` are pinned by digest.
 - **Bugs:** a test that exposes a bug stays in the suite. Fix the bug rather than weaken the test.
 
 ## Documentation
