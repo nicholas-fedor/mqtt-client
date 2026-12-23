@@ -13,6 +13,7 @@ require (
 require (
 	github.com/coder/websocket v1.8.17 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
+	go.yaml.in/yaml/v4 v4.0.0 // indirect
 )
 
 // The tests are about the code of this repository.
