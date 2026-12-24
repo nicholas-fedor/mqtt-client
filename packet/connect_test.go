@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	wire "github.com/nicholas-fedor/mqtt-client/internal/mqtttest"
@@ -125,7 +124,7 @@ func TestConnectQuotesTheProtocol(t *testing.T) {
 
 	_, err := NewReader(bytes.NewReader(request), 0, 0).Read()
 	require.ErrorIs(t, err, ErrVersion)
-	assert.ErrorContains(t, err, `: "a\nbbbbbbbbbbbbbbbbbb" 3.1.1`)
+	require.EqualError(t, err, `reading CONNECT: unsupported protocol version: "a\nbbbbbbbbbbbbbbbbbb" 3.1.1`)
 }
 
 // TestConnectRefusedOnWrite proves that a CONNECT packet that breaks a rule is not written.
