@@ -227,6 +227,11 @@ func (e *exchanger) succeed(ctx context.Context, success *packet.Auth) error {
 // Returns:
 //   - error: the reason why the authentication failed, or nil.
 func (t *transport) authenticate(ctx context.Context, exchanger *exchanger) error {
+	if t.open.Err() != nil {
+		// The connection has begun to end while the call waited for its turn.
+		return t.reason()
+	}
+
 	data, err := exchanger.start(ctx)
 	if err != nil {
 		return err

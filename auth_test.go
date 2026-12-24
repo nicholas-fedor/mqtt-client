@@ -290,6 +290,34 @@ func TestReauthenticateWriteFails(t *testing.T) {
 	}
 }
 
+// TestReauthenticateWaitsForAFailedWrite proves that a call that waits for its turn does not start the authenticator
+// after a failed write.
+func TestReauthenticateWaitsForAFailedWrite(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		authenticator := new(stubAuthenticator)
+		client, broker := opened(t, Config{Authenticator: authenticator}, authenticated())
+		authenticator.calls = nil
+
+		ctx, cancel := context.WithTimeout(t.Context(), drainTime/2)
+		defer cancel()
+
+		first := start(func() error { return client.Reauthenticate(ctx) })
+		broker.Expect(auth(0x19, "first"))
+
+		second := start(func() error { return client.Reauthenticate(t.Context()) })
+
+		breakWrite(t, client)
+		require.EqualError(t, <-first, "connection lost: stub")
+		require.EqualError(t, <-second, "connection lost: stub")
+		assert.Equal(t, []string{"start "}, authenticator.calls)
+
+		broker.Send(disconnect(0x8E))
+		<-client.Done()
+		assertReason(t, packet.SessionTakenOver, client.Err())
+	})
+}
+
 // TestReauthenticateWaits proves that only one exchange runs at a time.
 func TestReauthenticateWaits(t *testing.T) {
 	t.Parallel()

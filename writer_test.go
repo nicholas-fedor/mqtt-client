@@ -4,6 +4,7 @@
 package mqtt
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -162,6 +163,27 @@ func TestTransportWriteFailsWithAMessage(t *testing.T) {
 
 		_, err = message.Wait(t.Context())
 		require.NoError(t, err)
+	})
+}
+
+// TestTransportWriteFailsWithADeadline proves that a call that ends after a failed write tells why there is no connection.
+// Once the reason of the broker is known, it takes the place of the failed write.
+func TestTransportWriteFailsWithADeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		client, broker := opened(t, Config{}, accepted)
+		breakWrite(t, client)
+
+		ctx, cancel := context.WithTimeout(t.Context(), drainTime/2)
+		defer cancel()
+
+		_, err := client.Publish(ctx, Message{Topic: "a"})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "connection lost: stub")
+
+		broker.Send(disconnect(0x8E))
+		<-client.Done()
+		assertReason(t, packet.SessionTakenOver, client.session.lapse(ctx))
 	})
 }
 

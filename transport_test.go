@@ -4,6 +4,7 @@
 package mqtt
 
 import (
+	"context"
 	"io"
 	"testing"
 	"testing/synctest"
@@ -111,6 +112,27 @@ func TestTransportKeepsTheFirstReason(t *testing.T) {
 		require.ErrorIs(t, client.Err(), errStub)
 		require.NotErrorIs(t, client.Err(), errSilent)
 		require.ErrorIs(t, transport.outcome(), errStub)
+	})
+}
+
+// TestTransportWriteFailsAfterTheEnd proves that a write that fails after the end of the connection is decided does not
+// replace the reason that a waiting call reports.
+func TestTransportWriteFailsAfterTheEnd(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		client, _ := opened(t, Config{}, accepted)
+		transport := client.transport
+
+		synctest.Wait()
+		transport.fail(errStub)
+		transport.wrote(errSilent)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		err := client.session.lapse(ctx)
+		require.ErrorIs(t, err, errStub)
+		require.NotErrorIs(t, err, errSilent)
 	})
 }
 

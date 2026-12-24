@@ -100,6 +100,8 @@ func (t *transport) wrote(failure error) {
 	if failure != nil {
 		t.failure = failure
 		t.shut(lost(failure))
+		// The end can be decided already, for a reason that the failed write must not replace.
+		t.session.fail(t.reason())
 		t.closeAfter(drainTime)
 	}
 }

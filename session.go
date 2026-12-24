@@ -155,10 +155,11 @@ func (s *sharedSession) end(reason error) {
 	s.session.End(reason)
 }
 
-// fail notes that an attempt to connect has failed.
+// fail notes why there is no connection. It leaves the exchanges with the broker as they are, so a connection that is
+// about to end can still confirm messages.
 //
 // Parameters:
-//   - reason: why it failed.
+//   - reason: the reason. A later one takes its place.
 func (s *sharedSession) fail(reason error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

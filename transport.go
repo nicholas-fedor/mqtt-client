@@ -160,6 +160,7 @@ func (t *transport) decide(reason error, farewell []byte) bool {
 
 	t.farewell = farewell
 	t.finish(reason)
+	t.session.fail(reason)
 	t.closeAfter(t.keepAlive.patience(t.stream.now()))
 	notify(t.session.wake)
 
