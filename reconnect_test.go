@@ -162,6 +162,11 @@ func TestConnectGivesUp(t *testing.T) {
 			Config{},
 		},
 		{
+			packet.ErrMalformed, "a single byte", "server does not speak MQTT: malformed packet: reserved flags are set in PUBACK",
+			[]byte("H"),
+			Config{},
+		},
+		{
 			io.ErrUnexpectedEOF, "greeting like the start of a packet",
 			"server does not speak MQTT: reading PUBLISH: unexpected EOF", []byte("220 a"),
 			Config{},

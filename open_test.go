@@ -491,6 +491,46 @@ func TestConnectToAKnownTLSPort(t *testing.T) {
 	require.EqualError(t, client.Connect(t.Context()), "TLS handshake: broker closed the connection: EOF")
 }
 
+// TestEndSessionAtAKnownPort proves that the client remembers an answer to the connection that ends a session.
+func TestEndSessionAtAKnownPort(t *testing.T) {
+	t.Parallel()
+
+	refuse := func(conn *net.TCPConn) {
+		broker := wire.NewBroker(t, conn)
+		broker.Receive()
+		broker.Send(refusedWith(0x87))
+	}
+	client, err := New(Config{
+		Address: serveTCP(t, refuse, hangUp), ClientID: "c", SessionExpiry: time.Hour, Retry: NoRetry,
+	})
+	require.NoError(t, err)
+
+	assertReason(t, packet.NotAuthorized, client.EndSession(t.Context()))
+	require.EqualError(t, client.EndSession(t.Context()),
+		"ending the session: waiting for the CONNACK packet: broker closed the connection")
+}
+
+// TestConnectWithTLSOverADialFunction proves that the client doubts its own TLS over any connection. The one of a dial
+// function can have TLS already.
+func TestConnectWithTLSOverADialFunction(t *testing.T) {
+	t.Parallel()
+
+	dial := func(context.Context, string, string) (net.Conn, error) {
+		client, broker := net.Pipe()
+
+		go func() {
+			_, _ = broker.Read(make([]byte, 1<<12))
+			_ = broker.Close()
+		}()
+
+		return client, nil
+	}
+	client, err := New(Config{Dial: dial, TLS: &tls.Config{ServerName: "example.com"}, Retry: NoRetry})
+	require.NoError(t, err)
+	require.EqualError(t, client.Connect(t.Context()),
+		"broker may not expect TLS: TLS handshake: broker closed the connection: EOF")
+}
+
 // TestConnectToAPortWithoutMQTT proves that only an answer in MQTT shows that the TLS setting is right. After any other
 // answer, the error still names the likely mistake when the next connection ends without one.
 func TestConnectToAPortWithoutMQTT(t *testing.T) {

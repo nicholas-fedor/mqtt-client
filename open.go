@@ -78,7 +78,12 @@ func (o *opener) discard(ctx context.Context) error {
 		return nil
 	}
 
-	visit, err := o.visitor().reach(ctx)
+	visitor := o.visitor()
+
+	visit, err := visitor.reach(ctx)
+
+	o.portFits = visitor.portFits
+
 	if err != nil {
 		return err
 	}

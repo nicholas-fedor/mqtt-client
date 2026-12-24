@@ -22,7 +22,7 @@ type stream struct {
 	reader *packet.Reader
 	// start is the time that the others count from.
 	start time.Time
-	// first holds the first two bytes, or a single one when the connection ended after it. It is empty until then.
+	// first holds up to two of the first bytes that arrived. It is empty until then.
 	first string
 	// arrival is when the last bytes arrived.
 	arrival atomic.Int64
@@ -79,21 +79,22 @@ func (s *stream) Read(data []byte) (int, error) {
 		return 0, io.EOF
 	}
 
-	var (
-		count int
-		err   error
-	)
+	count, err := s.conn.Read(data)
+	if err == nil && s.first == "" && string(data[:count]) == tlsAlert[:1] {
+		// Only the second byte tells a TLS alert from another protocol.
+		var more int
 
-	if s.first == "" {
-		// Every packet has at least two bytes, so waiting for the second one holds up no broker.
-		count, err = io.ReadAtLeast(s.conn, data, len(tlsAlert))
-		s.first = string(data[:min(count, len(tlsAlert))])
-	} else {
-		count, err = s.conn.Read(data)
+		more, err = s.conn.Read(data[count:])
+
+		count += more
 	}
 
 	if count > 0 {
 		s.arrival.Store(int64(s.now()))
+
+		if s.first == "" {
+			s.first = string(data[:min(count, len(tlsAlert))])
+		}
 	}
 
 	if err == nil || errors.Is(err, io.EOF) {

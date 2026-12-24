@@ -277,7 +277,7 @@ A client without a handler cannot subscribe, since the messages would go nowhere
 A port that does not fit the TLS setting is a common mistake, so the error names it. A broker that answers a plain CONNECT packet with a TLS alert proves the mistake, and the call returns at once. Many brokers close the connection without a byte instead. A broker that is starting up does the same, so the client tries again, and the error only says that the broker may expect TLS or may not. It leaves the hint out in two cases:
 
 - The broker has answered the client before, in MQTT or with a finished TLS handshake.
-- A dial function returned something other than a TCP connection, which can have TLS of its own.
+- The client itself does not use TLS, and a dial function returned something other than a TCP connection. Such a connection can have TLS of its own.
 
 Only CONNACK and AUTH packets can answer a CONNECT packet. When the first byte belongs to neither, the server does not speak MQTT, and the client reads no further. A mail server's greeting, for example, looks like the start of a long PUBLISH packet, and the client would wait for the rest of it.
 
