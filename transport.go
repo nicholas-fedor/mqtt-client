@@ -48,20 +48,16 @@ type transport struct {
 	info Connection
 	// keepAlive decides when the alarm goes off.
 	keepAlive keepAlive
-	// closeAt is when the alarm closes the connection after the end of life.
+	// closeAt is when the alarm closes the connection. It is 0 as long as the keep alive decides that.
 	closeAt time.Duration
 	// mu guards challenges, failure, outgoing, farewell, keepAlive and closeAt, and the end of life.
 	mu sync.Mutex
 }
 
-const (
-	// drainTime is how long the client waits for the broker to close the connection after a DISCONNECT
-	// packet. When the client closes first, the packet can be lost with the bytes that it has not read.
-	drainTime = time.Second
-	// spareSize is the most bytes of memory that the writer keeps for the next packets. It is several times
-	// what the session hands out at once.
-	spareSize = 256 << 10
-)
+// drainTime is how long the client waits for the broker to close the connection after a DISCONNECT
+// packet. When the client closes first, the packet can be lost with the bytes that it has not read.
+// After a failed write the client waits as long for the reason of the broker.
+const drainTime = time.Second
 
 // newTransport returns the transport of a connection.
 //
@@ -95,7 +91,7 @@ func (c *Client) newTransport(opened *handshake) *transport {
 // check keeps the connection alive, or closes it when its time is over. The alarm calls it.
 func (t *transport) check() {
 	if !t.checkAlive() {
-		t.fail(errSilent)
+		t.fail(t.origin(errSilent))
 
 		// The connection can have ended before, for a reason that let it stay open until now.
 		_ = t.stream.conn.Close()
@@ -114,7 +110,7 @@ func (t *transport) checkAlive() bool {
 
 	// An alarm of the keep alive can go off just when the connection ends. That is too early to close it.
 	ping, wait := false, max(0, t.closeAt-now)
-	if t.life.Err() == nil {
+	if t.closeAt == 0 {
 		ping, wait = t.keepAlive.next(now, t.stream.lastArrival())
 	}
 
@@ -141,62 +137,19 @@ func (t *transport) closeAfter(wait time.Duration) {
 	t.alarm.Reset(wait)
 }
 
-// collect puts together what the writer writes next.
-//
-// Parameters:
-//   - batch: an empty slice with memory to use.
-//
-// Returns:
-//   - []byte: the bytes of whole packets, or none.
-//   - bool: true when nothing follows them.
-func (t *transport) collect(batch []byte) ([]byte, bool) {
-	reason := context.Cause(t.life)
-
-	// After the application has asked for the end, the session has only acknowledgements left. After a failure
-	// the broker gets none of what it has.
-	if reason == nil || isPlainClose(reason) {
-		extended, err := t.session.next(batch)
-		if err != nil && reason == nil {
-			// The next batch tells the broker why.
-			t.fail(err)
-
-			return nil, false
-		}
-
-		if err == nil {
-			batch = extended
-		}
-	}
-
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	batch = append(batch, t.outgoing...)
-	t.outgoing = t.outgoing[:0]
-
-	if reason != nil {
-		batch = append(batch, t.farewell...)
-	}
-
-	if len(batch) > 0 {
-		t.keepAlive.writing(t.stream.now(), len(batch))
-	}
-
-	return batch, reason != nil
-}
-
 // end decides how the connection ends. Only the first call has a say in that.
 //
 // Parameters:
 //   - reason: why the connection ends.
-//   - farewell: the bytes of the DISCONNECT packet. Without any, the connection is closed at once.
+//   - farewell: the bytes of the DISCONNECT packet. Without any, and after a failed write, the connection is
+//     closed at once.
 //
 // Returns:
 //   - bool: true for the first call.
 func (t *transport) end(reason error, farewell []byte) bool {
 	t.mu.Lock()
 
-	first := t.life.Err() == nil
+	first, writable := t.life.Err() == nil, t.failure == nil
 	if first {
 		t.farewell = farewell
 		t.finish(reason)
@@ -206,7 +159,7 @@ func (t *transport) end(reason error, farewell []byte) bool {
 
 	t.mu.Unlock()
 
-	if first && len(farewell) == 0 {
+	if first && (len(farewell) == 0 || !writable) {
 		_ = t.stream.conn.Close()
 	}
 
@@ -260,6 +213,25 @@ func (t *transport) leave(code ReasonCode, properties *packet.Properties) bool {
 	return t.end(ErrClosed, farewell(t.info.Version, code, properties))
 }
 
+// origin returns the error that broke the connection.
+//
+// Parameters:
+//   - failure: the error at hand.
+//
+// Returns:
+//   - error: the error of the last write if that failed, because the one at hand can follow from it. A packet that
+//     breaks a rule does not, so its error stays.
+func (t *transport) origin(failure error) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.failure != nil && packet.CodeOf(failure) == packet.UnspecifiedError {
+		return t.failure
+	}
+
+	return failure
+}
+
 // outcome returns how the end went that the application asked for.
 //
 // Returns:
@@ -288,6 +260,8 @@ func (t *transport) read() {
 		received, err := t.stream.next()
 		if err == nil {
 			err = t.handle(received)
+		} else {
+			err = t.origin(err)
 		}
 
 		if err != nil {
@@ -325,66 +299,4 @@ func (t *transport) run() error {
 	t.session.end(reason)
 
 	return reason
-}
-
-// write writes the packets of the client until the end of the connection.
-func (t *transport) write() {
-	var (
-		batch []byte
-		last  bool
-	)
-
-	for !last {
-		<-t.session.wake
-
-		batch, last = t.collect(batch)
-		if len(batch) == 0 {
-			continue
-		}
-
-		err := t.stream.write(batch)
-		t.wrote(err)
-
-		if err != nil {
-			t.fail(err)
-
-			// After a failed write there is no reason to wait for the broker.
-			_ = t.stream.conn.Close()
-
-			return
-		}
-
-		t.session.wrote()
-
-		batch = spare(batch)
-	}
-}
-
-// wrote notes the end of a write.
-//
-// Parameters:
-//   - failure: the error of the write, or nil.
-func (t *transport) wrote(failure error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	t.keepAlive.wrote(t.stream.now())
-
-	t.failure = failure
-}
-
-// spare returns the memory of a batch that is written, for the next one.
-//
-// Parameters:
-//   - batch: the batch.
-//
-// Returns:
-//   - []byte: the memory, or nil after a large packet. That would otherwise hold its memory for as long as
-//     the connection is idle.
-func spare(batch []byte) []byte {
-	if cap(batch) > spareSize {
-		return nil
-	}
-
-	return batch[:0]
 }

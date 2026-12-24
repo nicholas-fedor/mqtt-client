@@ -160,6 +160,8 @@ A large message on a slow connection can hold up the PINGREQ packet. The broker 
 
 The first reason for the end of a connection is the one that counts. What follows from it, such as an error of a closed connection, does not replace it. It does not hold back a DISCONNECT packet that waits to be written either.
 
+A write often fails because the broker has just ended the connection. The client may not have read its DISCONNECT packet by then, and that says more than the failed write. It can report that another client has taken over the session, which has to stop this one. The client therefore reads on after a failed write, for up to a second. If the broker gave no reason, the error of the write is the one that counts.
+
 When the client ends a connection, the DISCONNECT packet is the last one. The client then waits up to a second for the broker to close. Closing first can reset the connection while the broker still sends, and the reset can destroy the packet before the broker reads it. The broker would then publish the will.
 
 When the application ends the connection, every call that waits fails at once. The acknowledgements that are ready still go out before the DISCONNECT packet, because the application has dealt with those messages. Messages that wait in the queue do not.
