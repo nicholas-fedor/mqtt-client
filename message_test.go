@@ -58,7 +58,7 @@ func TestMessagePublish(t *testing.T) {
 			t.Parallel()
 
 			config := Config{Version: test.version}
-			publish, err := test.message.publish(config.check)
+			publish, err := test.message.publish(&config)
 			require.ErrorIs(t, err, test.want)
 
 			if err == nil {

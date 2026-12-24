@@ -127,7 +127,7 @@ func parseMessage(id uint16, content []byte) (*Message, error) {
 	publish.PacketID = 0
 
 	message := &Message{
-		expires: time.Time{}, outcome: Outcome{Err: nil, Properties: nil, Code: packet.Success}, publish: publish,
+		expires: time.Time{}, outcome: Outcome{Err: nil, Properties: nil, Code: packet.Success}, publish: *publish,
 		done: make(chan struct{}), previous: nil, next: nil, size: Size(publish),
 		order: binary.BigEndian.Uint64(content[orderAt:]), id: id, stage: reached, counted: false, abandoned: true,
 	}
@@ -216,7 +216,7 @@ func subscriptionKey(filter string) string {
 //   - []byte: the record, or nil after an error.
 //   - error: an error that says what is wrong with the message, or nil.
 func (m *Message) record(record []byte, reached stage) ([]byte, error) {
-	publish := *m.publish
+	publish := m.publish
 
 	publish.PacketID = m.id
 

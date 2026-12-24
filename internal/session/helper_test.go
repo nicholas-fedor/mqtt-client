@@ -222,7 +222,7 @@ func assertDelivered(t *testing.T, message *Message) {
 	t.Helper()
 	require.True(t, isDone(message.Done()), "no outcome")
 	require.NoError(t, message.Outcome().Err)
-	assert.Nil(t, message.publish, "a message that is delivered holds no payload")
+	assert.Zero(t, message.publish, "a message that is delivered holds no payload")
 }
 
 // assertFailed checks that a message failed for all of the given reasons.

@@ -41,6 +41,9 @@ type Terms struct {
 	Shared bool
 }
 
+// typeShift is the position of the packet type in the first byte of a packet.
+const typeShift = 4
+
 // Append writes a packet to the end of a slice, unless the version or the broker does not allow it.
 //
 // Parameters:
@@ -63,8 +66,11 @@ func (t *Terms) Append(dst []byte, outgoing packet.Packet) ([]byte, error) {
 
 	size := int64(len(extended) - len(dst))
 	if limit := t.MaximumPacketSize; limit != 0 && size > int64(limit) {
+		// The type comes from the first byte, because a call of a method would move every packet to the heap.
+		kind := packet.Type(extended[len(dst)] >> typeShift)
+
 		return dst, fmt.Errorf(
-			"%w: %s of %d bytes for a broker that accepts %d", packet.ErrTooLarge, outgoing.Type(), size, limit,
+			"%w: %s of %d bytes for a broker that accepts %d", packet.ErrTooLarge, kind, size, limit,
 		)
 	}
 

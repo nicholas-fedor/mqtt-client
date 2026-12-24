@@ -169,16 +169,22 @@ func publish(b *testing.B, client *mqtt.Client, message mqtt.Message) {
 
 // BenchmarkPublishAndWait publishes one message at a time.
 func BenchmarkPublishAndWait(b *testing.B) {
-	client, conn := connect(b, mqtt.Config{})
-	go acknowledge(conn)
+	for _, qos := range []mqtt.QoS{mqtt.AtMostOnce, mqtt.AtLeastOnce, mqtt.ExactlyOnce} {
+		b.Run(qos.String(), func(b *testing.B) {
+			client, conn := connect(b, mqtt.Config{})
+			go acknowledge(conn)
 
-	message := mqtt.Message{Topic: "home/kitchen/temperature", Payload: []byte("21.5"), QoS: mqtt.AtLeastOnce}
+			message := mqtt.Message{Topic: "home/kitchen/temperature", Payload: []byte("21.5"), QoS: qos}
 
-	b.ReportAllocs()
+			b.ReportAllocs()
 
-	for b.Loop() {
-		_, err := client.Publish(b.Context(), message)
-		require.NoError(b, err)
+			for b.Loop() {
+				_, err := client.Publish(b.Context(), message)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 

@@ -5,6 +5,8 @@ package mqtt
 
 import (
 	"context"
+	"io"
+	"net"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -480,4 +482,32 @@ func assertUsable(t *testing.T, client *Client, broker *wire.Broker) {
 
 	broker.Expect(published(0x30, "usable", 0, ""))
 	require.NoError(t, <-result)
+}
+
+// TestPublishAllocations pins the memory of a call at QoS 0. The call allocates the copy of the payload, the message in the
+// queue and its channel. The broker only discards, so that nothing else allocates. The test does not run in parallel,
+// because the memory of other tests would count too. It repeats the call 1000 times, because the race detector makes a
+// pool drop some of what it gets.
+func TestPublishAllocations(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		near, far := net.Pipe()
+		client := clientFor(t, wire.NewNetwork(t), Config{})
+		client.config.Dial = func(context.Context, string, string) (net.Conn, error) { return near, nil }
+
+		result := start(func() error { return client.Connect(t.Context()) })
+		broker := wire.NewBroker(t, far)
+
+		broker.Receive()
+		broker.Send(accepted)
+		require.NoError(t, <-result)
+
+		go func() { _, _ = io.Copy(io.Discard, far) }()
+
+		message := Message{Topic: "t", Payload: []byte("p")}
+
+		assert.InDelta(t, 3, testing.AllocsPerRun(1000, func() {
+			_, err := client.Publish(t.Context(), message)
+			require.NoError(t, err)
+		}), 0)
+	})
 }
