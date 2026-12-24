@@ -26,6 +26,9 @@ type upgrade struct {
 	transport http.RoundTripper
 	// network is the network connection of the server that agreed to WebSocket, or nil.
 	network io.Closer
+	// receiver is who gets a Proxy-Authorization field: the proxy of the first request, or the server when that has no
+	// tunnel. It is empty before the first request.
+	receiver role
 }
 
 // maxRequests is how many requests an attempt makes at most when servers redirect it.
@@ -109,7 +112,7 @@ func describe(response *http.Response, failure error) error {
 //   - [net.Conn]: the connection.
 //   - error: the reason why there is none, or nil. It does not hold the URL, which can have a token.
 func open(ctx context.Context, address string, options Options) (net.Conn, error) {
-	upgrade := &upgrade{transport: nil, network: nil}
+	upgrade := &upgrade{transport: nil, network: nil, receiver: role{settings: nil, proxy: "", tunnel: false}}
 
 	//nolint:bodyclose,exhaustruct_v5 // The library closes the body, and MQTT does not need its other options.
 	opened, response, err := websocket.Dial(ctx, address, &websocket.DialOptions{
@@ -171,7 +174,7 @@ func refusal(failure error) error {
 //   - [*http.Response]: the answer of the server.
 //   - error: the reason why there is no answer, or nil.
 func (u *upgrade) RoundTrip(request *http.Request) (*http.Response, error) {
-	response, err := send(u.transport, request)
+	response, err := u.send(request)
 	if err != nil {
 		return nil, err
 	}

@@ -38,6 +38,34 @@ func chosen(ctx context.Context) choice {
 	return way
 }
 
+// bind keeps the Proxy-Authorization field of an attempt with the receiver of its first request. A redirect can lead to
+// a request with another proxy or without one, and the field is not for that.
+//
+// Parameters:
+//   - request: the request. It stays as it is.
+//   - part: the role of the stand-in for the request.
+//
+// Returns:
+//   - [*http.Request]: a copy of the request. It has no such field when somebody else gets it.
+func (u *upgrade) bind(request *http.Request, part role) *http.Request {
+	bound := request.Clone(request.Context())
+
+	if !part.tunnel {
+		// The server gets the fields, also through a SOCKS proxy.
+		part.proxy = ""
+	}
+
+	if u.receiver.settings == nil {
+		u.receiver = part
+	}
+
+	if u.receiver != part {
+		takeCredentials(bound.Header)
+	}
+
+	return bound
+}
+
 // send carries out a request.
 //
 // A request for an HTTP proxy goes through a tunnel of the module. The HTTP client opens one only for a request with
@@ -45,17 +73,16 @@ func chosen(ctx context.Context) choice {
 // request to the proxy itself, which often drops the fields for WebSocket.
 //
 // Parameters:
-//   - transport: the transport of the application. It gets the request as it is when the proxy is not known, because
-//     there is no Proxy function or no [*http.Transport].
-//   - request: the request. The end of its context also ends the dial.
+//   - request: the request. The end of its context also ends the dial. The transport of the application gets it as it
+//     is when the proxy is not known, because there is no Proxy function or no [*http.Transport].
 //
 // Returns:
 //   - [*http.Response]: the answer of the server. The caller has to close its body.
 //   - error: the reason why there is no answer, or nil.
-func send(transport http.RoundTripper, request *http.Request) (*http.Response, error) {
-	settings, ok := transport.(*http.Transport)
+func (u *upgrade) send(request *http.Request) (*http.Response, error) {
+	settings, ok := u.transport.(*http.Transport)
 	if !ok || settings.Proxy == nil {
-		return transport.RoundTrip(request) //nolint:wrapcheck // The HTTP client describes it.
+		return u.transport.RoundTrip(request) //nolint:wrapcheck // The HTTP client describes it.
 	}
 
 	// The function can choose another proxy each time, so nothing else calls it for this request.
@@ -68,14 +95,15 @@ func send(transport http.RoundTripper, request *http.Request) (*http.Response, e
 
 	if proxy != nil {
 		part.proxy = proxy.String()
+		part.tunnel = proxy.Scheme != "socks5" && proxy.Scheme != "socks5h"
 	}
 
-	if proxy != nil && proxy.Scheme != "socks5" && proxy.Scheme != "socks5h" {
-		request = request.Clone(ctx)
+	request = u.bind(request, part)
 
+	if part.tunnel {
 		opener := &tunnel{transport: settings, proxy: proxy, credentials: takeCredentials(request.Header)}
 
-		proxy, dial, part.tunnel = nil, opener.open, true
+		proxy, dial = nil, opener.open
 	}
 
 	way := choice{proxy: proxy, dial: func(network, address string) (net.Conn, error) {

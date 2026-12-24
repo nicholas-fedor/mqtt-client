@@ -168,6 +168,120 @@ func TestDialerOwnTLS(t *testing.T) {
 	}
 }
 
+// TestDialerCredentialsAfterRedirect proves that only the receiver of the first request gets a Proxy-Authorization
+// field. A redirect can lead to a request with another proxy or without one.
+func TestDialerCredentialsAfterRedirect(t *testing.T) {
+	t.Parallel()
+
+	const field = "Basic secret"
+
+	first := &url.URL{Scheme: "http", Host: "first.example.com"}
+	second := &url.URL{Scheme: "http", Host: "second.example.com"}
+
+	// The server redirects every request but the last one.
+	for name, test := range map[string]struct {
+		// ways holds the proxy of each request, or nil for none.
+		ways []*url.URL
+		// tunnels holds the fields that the proxies get, and requests those that the server gets.
+		tunnels, requests []string
+	}{
+		"same proxy":     {[]*url.URL{first, first}, []string{field, field}, []string{"", ""}},
+		"another proxy":  {[]*url.URL{first, second, first}, []string{field, "", field}, []string{"", "", ""}},
+		"proxy at first": {[]*url.URL{first, nil}, []string{field}, []string{"", ""}},
+		"proxy later":    {[]*url.URL{nil, first, nil}, []string{""}, []string{field, "", field}},
+		"no proxy":       {[]*url.URL{nil, nil}, []string{}, []string{field, field}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var requests []string
+
+				server := httptest.NewTestServer(t, http.HandlerFunc(
+					func(writer http.ResponseWriter, request *http.Request) {
+						requests = append(requests, request.Header.Get("Proxy-Authorization"))
+
+						if len(requests) < len(test.ways) {
+							http.Redirect(writer, request, "/", http.StatusFound)
+
+							return
+						}
+
+						writer.WriteHeader(http.StatusNotFound)
+					},
+				))
+				handler, opened := relay(t, server)
+				direct := settings(t, server, "")
+				transport := settings(t, httptest.NewTestServer(t, handler), "")
+				proxied := transport.DialContext
+				asked := 0
+
+				transport.Proxy = func(*http.Request) (*url.URL, error) {
+					asked++
+
+					return test.ways[asked-1], nil
+				}
+				transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+					if address == "example.com:80" {
+						return direct.DialContext(ctx, network, address)
+					}
+
+					return proxied(ctx, network, address)
+				}
+
+				_, err := Dialer("ws://example.com/mqtt", Options{
+					Header:     http.Header{"proxy-authorization": {field}},
+					HTTPClient: &http.Client{Transport: transport},
+				})(t.Context(), "", "")
+				require.EqualError(t, err, "server refused the WebSocket connection: 404 Not Found")
+
+				tunnels := make([]string, 0, len(test.tunnels))
+
+				for range test.tunnels {
+					tunnels = append(tunnels, (<-opened).Header.Get("Proxy-Authorization"))
+				}
+
+				assert.Empty(t, opened)
+				assert.Equal(t, test.tunnels, tunnels)
+				assert.Equal(t, test.requests, requests)
+			})
+		})
+	}
+}
+
+// TestBind proves that the server is the same receiver with a SOCKS proxy and without one.
+func TestBind(t *testing.T) {
+	t.Parallel()
+
+	settings := new(http.Transport)
+	direct, socks := role{settings: settings}, role{settings: settings, proxy: "socks5://proxy.example.com"}
+	tunnel := role{settings: settings, proxy: "http://proxy.example.com", tunnel: true}
+
+	// Each case has the roles of two requests of an attempt.
+	for name, test := range map[string]struct {
+		// first and second are the roles.
+		first, second role
+		// kept is whether the second request has the field.
+		kept bool
+	}{
+		"SOCKS later":    {direct, socks, true},
+		"SOCKS at first": {socks, direct, true},
+		"HTTP to SOCKS":  {tunnel, socks, false},
+		"SOCKS to HTTP":  {socks, tunnel, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com", nil)
+			request.Header.Set("Proxy-Authorization", "Basic secret")
+
+			attempt := new(upgrade)
+			assert.Equal(t, request.Header, attempt.bind(request, test.first).Header)
+			assert.Equal(t, test.kept, attempt.bind(request, test.second).Header.Get("Proxy-Authorization") != "")
+			assert.Equal(t, http.Header{"Proxy-Authorization": {"Basic secret"}}, request.Header)
+		})
+	}
+}
+
 // TestSendAsItIs proves which requests go to the transport of the application as they are.
 func TestSendAsItIs(t *testing.T) {
 	t.Parallel()
@@ -193,7 +307,7 @@ func TestSendAsItIs(t *testing.T) {
 			defer cancel()
 
 			request := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://example.com", nil)
-			_, err := send(transport, request) //nolint:bodyclose // There is no answer.
+			_, err := (&upgrade{transport: transport}).send(request) //nolint:bodyclose // There is no answer.
 			require.ErrorIs(t, err, errStub)
 		})
 	}
@@ -206,11 +320,11 @@ func TestSendKeepsTheRequest(t *testing.T) {
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com", nil)
 	request.Header.Set("Proxy-Authorization", "Basic secret")
 
-	//nolint:bodyclose // There is no answer.
-	_, err := send(&http.Transport{
+	transport := &http.Transport{
 		Proxy:       http.ProxyURL(&url.URL{Scheme: "http", Host: "proxy.example.com"}),
 		DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, errStub },
-	}, request)
+	}
+	_, err := (&upgrade{transport: transport}).send(request) //nolint:bodyclose // There is no answer.
 	require.ErrorIs(t, err, errStub)
 	assert.Equal(t, http.Header{"Proxy-Authorization": {"Basic secret"}}, request.Header)
 }
