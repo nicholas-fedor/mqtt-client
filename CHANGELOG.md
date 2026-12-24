@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Name the likely mistake in the errors of Connect by @nicholas-fedor in [#13](https://github.com/nicholas-fedor/mqtt-client/pull/13)
 - Keep the text of others in errors short and on one line by @nicholas-fedor in [#11](https://github.com/nicholas-fedor/mqtt-client/pull/11)
 
 ## [0.1.0] - 2026-12-23
