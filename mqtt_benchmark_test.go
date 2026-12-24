@@ -94,6 +94,20 @@ func acknowledge(conn net.Conn) {
 	}
 }
 
+// BenchmarkConnectWhileConnected calls Connect on a client that is connected.
+func BenchmarkConnectWhileConnected(b *testing.B) {
+	client, _ := connect(b, mqtt.Config{})
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		err := client.Connect(b.Context())
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // BenchmarkPublish publishes messages without waiting in between.
 func BenchmarkPublish(b *testing.B) {
 	for _, qos := range []mqtt.QoS{mqtt.AtMostOnce, mqtt.AtLeastOnce, mqtt.ExactlyOnce} {
