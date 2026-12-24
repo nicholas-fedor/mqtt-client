@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **websocket:** Stop after a refused redirect by @nicholas-fedor in [#23](https://github.com/nicholas-fedor/mqtt-client/pull/23)
 - **websocket:** Connect from a browser by @nicholas-fedor in [#21](https://github.com/nicholas-fedor/mqtt-client/pull/21)
 - Name the likely mistake in the errors of Connect by @nicholas-fedor in [#13](https://github.com/nicholas-fedor/mqtt-client/pull/13)
 - Keep the text of others in errors short and on one line by @nicholas-fedor in [#11](https://github.com/nicholas-fedor/mqtt-client/pull/11)
