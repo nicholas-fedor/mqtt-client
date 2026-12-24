@@ -10,6 +10,7 @@ These are the sources behind the client. [Provenance](provenance.md) says which 
 | MQTT 3.1.1 | "MQTT Version 3.1.1", OASIS Standard, 29 October 2014, also ISO/IEC 20922:2016. <https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html> | Defines version 3.1.1 |
 | RFC 3629 | "UTF-8, a transformation format of ISO 10646", November 2003. <https://www.rfc-editor.org/rfc/rfc3629.html> | Defines the encoding of strings |
 | RFC 6455 | "The WebSocket Protocol", December 2011. <https://www.rfc-editor.org/rfc/rfc6455.html> | Defines the transport of the `websocket` module |
+| WebSockets Standard | "WebSockets", WHATWG Living Standard. <https://websockets.spec.whatwg.org/> | Defines the WebSocket object of a browser |
 
 ## Brokers
 

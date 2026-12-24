@@ -26,4 +26,17 @@
 // Some errors of the function have a method Permanent that returns true. They report something that another attempt
 // does not repair, such as a wrong path. The client then stops trying for the first connection. It judges on its own
 // whether a certificate checks out.
+//
+// # Browsers
+//
+// A program that is built with GOOS=js and GOARCH=wasm uses the WebSocket object of the browser. Nothing else gets a
+// browser program to a broker. The browser makes the HTTP request on its own, with these consequences:
+//
+//   - TLS and proxies are matters of the browser. A function with an [Options.Header] or an [Options.HTTPClient]
+//     returns an error that matches [errors.ErrUnsupported], so no token gets lost without notice.
+//   - A token has to go into the URL or into the password of MQTT.
+//   - The browser does not tell a program why a connection fails. There is no [*StatusError], and the client tries
+//     again after a wrong path too, until its context ends. The console of the browser shows the reason.
+//   - A message of the broker arrives only when the browser has all of it. The PingTimeout of the client's
+//     configuration has to be longer than the largest message takes.
 package websocket

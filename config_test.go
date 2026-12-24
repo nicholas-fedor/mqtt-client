@@ -110,15 +110,21 @@ func TestConfigRefused(t *testing.T) {
 		{"keep alive above the limit", Config{Address: "b", KeepAlive: maxKeepAlive + 1}},
 		{"negative connect timeout", Config{Address: "b", ConnectTimeout: -1}},
 		{"negative ping timeout", Config{Address: "b", PingTimeout: -1}},
-		{"two sources of credentials", Config{Address: "b", Username: "u", Credentials: func(context.Context) (Credentials, error) {
-			return Credentials{}, nil
-		}}},
+		{
+			"two sources of credentials",
+			Config{Address: "b", Username: "u", Credentials: func(context.Context) (Credentials, error) {
+				return Credentials{}, nil
+			}},
+		},
 		{"authentication method without a name", Config{Address: "b", Authenticator: new(namelessAuthenticator)}},
 		{"will with a wildcard", Config{Address: "b", Will: &Will{Topic: "#"}}},
 		{"will at an unknown QoS", Config{Address: "b", Will: &Will{Topic: "t", QoS: 3}}},
 		{"negative delay of the will", Config{Address: "b", Will: &Will{Message: message, Delay: -1}}},
 		{"negative expiry of the will", Config{Address: "b", Will: &Will{Topic: "t", Expiry: -1}}},
-		{"payload of the will that is not UTF-8", Config{Address: "b", Will: &Will{Topic: "t", Payload: []byte{0xFF}, UTF8: true}}},
+		{
+			"payload of the will that is not UTF-8",
+			Config{Address: "b", Will: &Will{Topic: "t", Payload: []byte{0xFF}, UTF8: true}},
+		},
 		{"negative size of the queue", Config{Address: "b", MaximumQueueSize: -1}},
 		{"client identifier that is not UTF-8", Config{Address: "b", ClientID: "\xff"}},
 		{"negative session expiry", Config{Address: "b", SessionExpiry: -1}},

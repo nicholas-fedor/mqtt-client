@@ -17,7 +17,8 @@ func TestMessageDetach(t *testing.T) {
 	t.Parallel()
 
 	message := Message{
-		Topic: "t", Payload: []byte("p"), CorrelationData: []byte("c"), UserProperties: []UserProperty{{Key: "k", Value: "v"}},
+		Topic: "t", Payload: []byte("p"), CorrelationData: []byte("c"),
+		UserProperties: []UserProperty{{Key: "k", Value: "v"}},
 	}
 	clone := message
 	clone.detach()

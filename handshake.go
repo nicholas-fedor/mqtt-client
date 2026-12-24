@@ -130,7 +130,7 @@ func (h *handshake) converse(ctx context.Context, request []byte) (*packet.ConnA
 	for {
 		err := h.write(ctx, request)
 		if err != nil {
-			return nil, h.lost(ctx, err)
+			return nil, h.unsent(ctx, err)
 		}
 
 		received, err := h.stream.next()
@@ -229,6 +229,29 @@ func (h *handshake) run(ctx context.Context, request []byte) error {
 	h.info = newConnection(h.connect, answer)
 
 	return nil
+}
+
+// unsent describes an error of a write. The broker can refuse the client before it has read the whole packet, and its
+// answer then says more than the error. It takes up to a second to arrive.
+//
+// Parameters:
+//   - ctx: the context whose end closes the connection.
+//   - failure: the error of the write.
+//
+// Returns:
+//   - error: the refusal of the broker, or else the description of the error.
+func (h *handshake) unsent(ctx context.Context, failure error) error {
+	limit := time.AfterFunc(drainTime, func() { _ = h.stream.conn.Close() })
+	defer limit.Stop()
+
+	received, _ := h.stream.next() //nolint:errcheck // The failed write is the reason, and this error follows from it.
+
+	answer, ok := received.(*packet.ConnAck)
+	if ok && answer.ReasonCode.IsError() {
+		return h.accept(ctx, answer)
+	}
+
+	return h.lost(ctx, failure)
 }
 
 // write writes a packet of the client.

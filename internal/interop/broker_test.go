@@ -5,6 +5,7 @@ package interop_test
 
 import (
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -14,13 +15,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/nicholas-fedor/mqtt-client"
+	"github.com/nicholas-fedor/mqtt-client/websocket"
 )
 
 // broker is a broker in a container.
 type broker struct {
 	// name is that of its service in the Compose file.
 	name string
-	// address is where it listens for TCP, and url where it listens for WebSocket.
+	// address is where it listens for TCP, and url where it listens for WebSocket. Without an address, the clients
+	// use WebSocket.
 	address, url string
 	// versions holds the versions that it speaks. The client has to choose the first one on its own.
 	versions []mqtt.Version
@@ -51,6 +54,15 @@ func compose(t *testing.T, arguments ...string) {
 	require.NoError(t, err, "%s", output)
 }
 
+// dial opens a connection to the broker.
+func (b *broker) dial(ctx context.Context, network, address string) (net.Conn, error) {
+	if b.address == "" {
+		return websocket.Dialer(b.url, websocket.Options{Header: nil, HTTPClient: nil})(ctx, network, address)
+	}
+
+	return new(net.Dialer).DialContext(ctx, network, address)
+}
+
 // connect returns a client that is connected to the broker, and disconnects it after the test.
 func (b *broker) connect(t *testing.T, config mqtt.Config) *peer {
 	t.Helper()
@@ -58,9 +70,10 @@ func (b *broker) connect(t *testing.T, config mqtt.Config) *peer {
 	received := make(chan *mqtt.Delivery, 10_000)
 
 	if config.Dial == nil {
-		config.Address = b.address
+		config.Dial = b.dial
 	}
 
+	config.Address = b.address
 	config.Handler = mqtt.HandlerFunc(func(_ context.Context, delivery *mqtt.Delivery) { received <- delivery })
 	config.OnError = func(err error) { t.Log("reported:", err) }
 

@@ -18,6 +18,16 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
+// deafConn is a connection whose other side no longer reads. The client can still read what it sent before.
+type deafConn struct {
+	net.Conn
+}
+
+// Write fails.
+func (*deafConn) Write([]byte) (int, error) {
+	return 0, errStub
+}
+
 // TestConnectRefusal proves that the reason code and the words of the broker reach the caller, and that
 // the client closes the connection [MQTT-4.13.2-1]. The error keeps the words as they are, and its text is on one line.
 func TestConnectRefusal(t *testing.T) {
@@ -86,7 +96,13 @@ func TestConnectBadAnswer(t *testing.T) {
 		answer, farewell []byte
 		config           Config
 	}{
-		{packet.ErrProtocol, "session after a clean start [MQTT-3.2.2-4]", []byte{0x20, 3, 1, 0, 0}, disconnect(0x82), Config{}},
+		{
+			packet.ErrProtocol,
+			"session after a clean start [MQTT-3.2.2-4]",
+			[]byte{0x20, 3, 1, 0, 0},
+			disconnect(0x82),
+			Config{},
+		},
 		{packet.ErrProtocol, "session after a clean start in 3.1.1", []byte{0x20, 2, 1, 0}, nil, Config{Version: V311}},
 		{packet.ErrProtocol, "other packet", pingResp, disconnect(0x82), Config{}},
 		{packet.ErrProtocol, "AUTH without an authenticator", auth(0x18, "x"), disconnect(0x82), Config{}},
@@ -160,6 +176,47 @@ func TestConnectLost(t *testing.T) {
 			require.EqualError(t, <-result, "waiting for the CONNACK packet: io: read/write on closed pipe")
 		})
 	})
+}
+
+// TestConnectRefusedEarly proves that the client reads the answer of a broker that has not read the whole CONNECT packet.
+// Without a refusal, the error is that of the write. A broker that stays silent holds it up for a second.
+func TestConnectRefusedEarly(t *testing.T) {
+	t.Parallel()
+
+	const failed = "waiting for the CONNACK packet: stub"
+
+	for name, test := range map[string]struct {
+		text   string
+		answer []byte
+		wait   time.Duration
+	}{
+		"refused":   {"broker refused the connection: Unsupported Protocol Version (0x84)", refusedV5, 0},
+		"accepted":  {failed, accepted, 0},
+		"malformed": {failed, []byte{0x20, 0}, 0},
+		"TLS":       {errNeedsTLS.Error(), []byte("\x15\x03\x03\x00\x02\x02\x0a"), 0},
+		"silent":    {failed, nil, time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				near, far := net.Pipe()
+				opening := &handshake{
+					stream: newStream(&deafConn{Conn: near}, V5, 0), connect: &packet.Connect{Version: V5}, writing: newTurn(),
+				}
+
+				begin := time.Now()
+				result := start(func() error { return opening.run(t.Context(), pingReq) })
+
+				if test.answer != nil {
+					wire.NewBroker(t, far).Send(test.answer)
+				}
+
+				require.EqualError(t, <-result, test.text)
+				assert.Equal(t, test.wait, time.Since(begin))
+				assert.False(t, opening.requested)
+			})
+		})
+	}
 }
 
 // TestConnectTLSAlertInParts proves that the client recognizes a TLS alert whose bytes do not arrive together.

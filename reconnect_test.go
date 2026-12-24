@@ -162,7 +162,9 @@ func TestConnectGivesUp(t *testing.T) {
 			Config{},
 		},
 		{
-			packet.ErrMalformed, "a single byte", "server does not speak MQTT: malformed packet: reserved flags are set in PUBACK",
+			packet.ErrMalformed,
+			"a single byte",
+			"server does not speak MQTT: malformed packet: reserved flags are set in PUBACK",
 			[]byte("H"),
 			Config{},
 		},

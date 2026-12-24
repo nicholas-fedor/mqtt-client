@@ -243,6 +243,12 @@ client, err := mqtt.New(mqtt.Config{
 - `Options.HTTPClient` holds the settings for TLS and a proxy. Leave `TLS` in the configuration empty.
 - `Options.Header` adds fields to the HTTP request, such as a token.
 
+A program for a browser, built with `GOOS=js GOARCH=wasm`, reaches a broker only this way. The module then uses the WebSocket object of the browser:
+
+- `Options` has to stay empty, because the browser makes the HTTP request on its own. A token goes into the URL or into `Password`.
+- The browser does not say why a connection fails, so `Connect` tries again after a wrong path too. Give it a context with a deadline.
+- `filestore` returns an error, because a browser has no files.
+
 ### Protocol Versions
 
 The client connects with 5.0. When the broker refuses that version, it connects again with 3.1.1. Set `Version` to `mqtt.V5` or `mqtt.V311` to use one version only. Some brokers close the connection without refusing the version. They need `mqtt.V311`.

@@ -9,7 +9,8 @@ import (
 	"strconv"
 )
 
-// StatusError reports a server that answers the request for a WebSocket connection with something else.
+// StatusError reports a server that answers the request for a WebSocket connection with something else. A browser hides
+// the answer, so there is no such error in one.
 type StatusError struct {
 	// Code is the HTTP status code.
 	Code int
@@ -27,12 +28,6 @@ var (
 	ErrURL = errors.New("invalid WebSocket URL")
 	// ErrSubprotocol reports a server that speaks WebSocket and did not agree to MQTT.
 	ErrSubprotocol = errors.New("server did not select the mqtt subprotocol")
-	// errHeader reports a field that an HTTP request cannot carry.
-	errHeader = errors.New("invalid HTTP header field")
-	// errInsecure reports a redirect that would send the password of the client without TLS.
-	errInsecure = errors.New("server redirects from TLS to a URL without it")
-	// errRedirects reports redirects that do not seem to end.
-	errRedirects = errors.New("server redirects too many times")
 )
 
 // Error describes the answer.

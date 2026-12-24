@@ -4,11 +4,34 @@
 package websocket
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// errStub is an error for the tests.
+var errStub = errors.New("stub")
+
+// start makes a call on its own, and returns its result.
+func start(call func() error) <-chan error {
+	result := make(chan error, 1)
+
+	go func() { result <- call() }()
+
+	return result
+}
+
+// isPermanent reports whether the client gives up after an error.
+func isPermanent(failure error) bool {
+	permanent, ok := errors.AsType[interface {
+		error
+		Permanent() bool
+	}](failure)
+
+	return ok && permanent.Permanent()
+}
 
 // TestStatusError proves the text of a refusal, and for which ones another attempt is of no use.
 func TestStatusError(t *testing.T) {

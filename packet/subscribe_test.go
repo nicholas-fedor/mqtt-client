@@ -68,7 +68,12 @@ func TestSubscribeRefusedOnRead(t *testing.T) {
 			"reserved options [MQTT-3.8.3-5]", ErrMalformed,
 			wire.Packet(0x82, wire.U16(1), []byte{0}, wire.Data("a"), []byte{0x40}), V5,
 		},
-		{"options of 5.0 in 3.1.1 [MQTT-3-8.3-4]", ErrMalformed, wire.Packet(0x82, wire.U16(1), wire.Data("a"), []byte{4}), V311},
+		{
+			"options of 5.0 in 3.1.1 [MQTT-3-8.3-4]",
+			ErrMalformed,
+			wire.Packet(0x82, wire.U16(1), wire.Data("a"), []byte{4}),
+			V311,
+		},
 		{
 			"no local on a shared subscription [MQTT-3.8.3-4]", ErrProtocol,
 			wire.Packet(0x82, wire.U16(1), []byte{0}, wire.Data("$share/g/a"), []byte{4}), V5,

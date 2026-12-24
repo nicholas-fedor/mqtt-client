@@ -23,6 +23,7 @@ This document explains how the client is built and why.
   - [Authenticating](#authenticating)
   - [Connecting Through a Proxy](#connecting-through-a-proxy)
   - [Connecting Over WebSocket](#connecting-over-websocket)
+  - [Connecting From a Browser](#connecting-from-a-browser)
 - [Sessions](#sessions)
   - [Decisions Without Goroutines](#decisions-without-goroutines)
   - [Changes Before Packets](#changes-before-packets)
@@ -139,7 +140,7 @@ The options that only 5.0 has still go into the CONNECT packet of 3.1.1. Writing
 
 One limit covers the whole attempt. That includes the credentials function, the TLS handshake and a second attempt with the other version. When it passes, the connection is closed, which ends any read or write. Deadlines on the connection would not do, because a connection from the dial function can lack them.
 
-A refusal by the broker returns at once with its reason code.
+A refusal by the broker returns at once with its reason code. A broker can refuse a client before it has read the whole CONNECT packet, and the write then fails. The client still reads the answer, for up to a second, because it says more than the failed write.
 
 A broker can accept the client at the moment when the client gives up. It would then publish the will of a client that never got to work. The client therefore sends a DISCONNECT packet before it closes, unless the broker does not have the CONNECT packet yet. Both versions allow that before the CONNACK packet. A broker that does not read gets a second for it.
 
@@ -188,6 +189,20 @@ A server that does not select the `mqtt` subprotocol speaks WebSocket for some o
 WebSocket has a closing handshake of its own. The client closes a connection only when it is done with it, so it waits no longer than a second for the server. It then closes the network connection. A server that never sends the rest of a message could hold up a read for ever otherwise.
 
 The connection starts as an HTTP request, and the server can redirect it. The client does not follow a redirect from TLS to a URL without it, because the password would then go over the network in the clear. The errors of the request do not hold the URL, since that can have a token.
+
+### Connecting From a Browser
+
+A browser gives a program no network connection, only its WebSocket object. The `websocket` module talks to that object itself. The library underneath can do that too, but it drops the last messages when the server closes the connection right after them. A broker that refuses a client does just that, and the client would never learn the reason. A connection that opens after its attempt has timed out would also stay open.
+
+The object hands over whole messages at any time, while the client reads a stream. A pipe stands between them. The client gets every byte that arrived before the end of the connection, and only then the reason for the end. Nothing can hold back the server, so the connection ends when more than 16 MiB of several messages wait for the client. A message of any size can wait on its own, because the browser has all of it in memory already.
+
+The object takes any amount of data and never makes a program wait. A fast publisher on a slow connection would fill the memory, and a ping behind all that data would reach the broker too late. A write therefore waits while more than 16 KiB are in the browser. The browser has no event for that, so the module looks every 10 milliseconds. When everything has gone out by the next look, the limit doubles, up to 256 KiB. A small limit that stays the same would slow down a page in the background, where the browser allows only about one look each second.
+
+The writes go through a pipe of their own. It closes as soon as the connection ends, so a write that waits returns at once with the number of bytes that the browser has taken. The other pipe stays open until the client has read the last message. That one can hold the reason for the end, such as the refusal of a large CONNECT packet.
+
+The browser owns the HTTP request, so a program cannot add a header field or choose another HTTP client. The dial function returns an error for either one. A token that is ignored without notice would be harder to find.
+
+The browser hides the reason why a connection fails, so that a page cannot explore the network of its user. The client cannot tell a wrong path from a broker that is starting up, and it tries again after both.
 
 ## Sessions
 

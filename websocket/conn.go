@@ -1,6 +1,8 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build !js
+
 package websocket
 
 import (
@@ -26,8 +28,6 @@ const (
 	closeTime = time.Second
 	// readSize is how many bytes a read returns at most.
 	readSize = 4 << 10
-	// writeSize is how many bytes a message holds at most.
-	writeSize = 16 << 10
 )
 
 // Close ends every read and write, and closes the connection. A server that does not agree to that within a second is
@@ -84,7 +84,7 @@ func (c *conn) Write(packets []byte) (int, error) {
 
 	// The library answers a ping of the server between two messages. It ends the connection when it cannot do so for
 	// five seconds.
-	for message := range slices.Chunk(packets, writeSize) {
+	for message := range slices.Chunk(packets, messageSize) {
 		sent, err := c.Conn.Write(message)
 
 		written += sent

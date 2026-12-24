@@ -81,3 +81,42 @@ jobs:
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  # Node stands in for a browser. The one on the runner has a WebSocket object too.
+  browser:
+    name: Run Tests for Browsers
+    runs-on: ubuntu-latest
+    steps:
+      - name: Harden the Runner (Step Security)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Two files give this job a cache of its own. The other jobs of these modules do not build for js/wasm.
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            websocket/go.sum
+          go-version-file: go.mod
+
+      # Go commands stop at the edge of a module.
+      - name: Run Tests
+        run: |
+          node="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
+          for module in . websocket; do
+            (cd "$module" && GOOS=js GOARCH=wasm go test -exec="$node" -timeout 5m -v -coverprofile=coverage.out ./...)
+          done
+
+      - name: Upload Coverage Report to Codecov
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}

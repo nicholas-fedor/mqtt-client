@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,7 +24,6 @@ import (
 	"github.com/nicholas-fedor/mqtt-client"
 	"github.com/nicholas-fedor/mqtt-client/filestore"
 	"github.com/nicholas-fedor/mqtt-client/packet"
-	"github.com/nicholas-fedor/mqtt-client/websocket"
 )
 
 // scenario is a test that every broker has to pass.
@@ -32,6 +32,9 @@ type scenario struct {
 	run func(t *testing.T, broker *broker, version mqtt.Version, topic string)
 	// name is the name of the test.
 	name string
+	// host tells whether the test needs what a browser does not have. That is files, programs and the network
+	// connection below WebSocket.
+	host bool
 }
 
 // TestBrokers runs the scenarios against each broker, in each version that it speaks.
@@ -40,6 +43,10 @@ func TestBrokers(t *testing.T) {
 
 	if os.Getenv("MQTT_CLIENT_COMPOSE") == "" {
 		t.Skip("MQTT_CLIENT_COMPOSE does not name the command for Compose files")
+	}
+
+	if runtime.GOOS == "js" {
+		t.Skip("a browser cannot start containers, and TestBrowser runs there instead")
 	}
 
 	// A broker that fails to start leaves a container too.
@@ -80,29 +87,27 @@ func TestBrokers(t *testing.T) {
 // scenarios returns the tests.
 func scenarios() []scenario {
 	return []scenario{
-		{name: "TCP", run: func(t *testing.T, broker *broker, version mqtt.Version, topic string) {
+		{name: "TCP", run: deliver, host: true},
+		{name: "WebSocket", run: func(t *testing.T, target *broker, version mqtt.Version, topic string) {
 			t.Helper()
-			deliver(t, broker.connect(t, mqtt.Config{Version: version}), topic)
-		}},
-		{name: "WebSocket", run: func(t *testing.T, broker *broker, version mqtt.Version, topic string) {
-			t.Helper()
-
-			dial := websocket.Dialer(broker.url, websocket.Options{Header: nil, HTTPClient: nil})
-			deliver(t, broker.connect(t, mqtt.Config{Version: version, Dial: dial}), topic)
-		}},
-		{name: "retained", run: retain},
-		{name: "order", run: order},
-		{name: "will", run: will},
-		{name: "session", run: resume},
-		{name: "takeover", run: takeOver},
-		{name: "options of 5.0", run: extend},
-		{name: "restart", run: restart},
+			deliver(t, &broker{name: target.name, address: "", url: target.url, versions: nil}, version, topic)
+		}, host: false},
+		{name: "browser", run: browse, host: true},
+		{name: "retained", run: retain, host: false},
+		{name: "order", run: order, host: false},
+		{name: "will", run: will, host: true},
+		{name: "session", run: resume, host: true},
+		{name: "takeover", run: takeOver, host: false},
+		{name: "options of 5.0", run: extend, host: false},
+		{name: "restart", run: restart, host: true},
 	}
 }
 
 // deliver proves that messages of every QoS and of all kinds of sizes arrive as they were sent.
-func deliver(t *testing.T, client *peer, topic string) {
+func deliver(t *testing.T, broker *broker, version mqtt.Version, topic string) {
 	t.Helper()
+
+	client := broker.connect(t, mqtt.Config{Version: version})
 	client.subscribe(t, mqtt.Subscription{Filter: topic, QoS: mqtt.ExactlyOnce})
 
 	for _, size := range []int{0, 1, 127, 128, 70_000, 900_000} {
@@ -167,8 +172,8 @@ func will(t *testing.T, broker *broker, version mqtt.Version, topic string) {
 	config := mqtt.Config{
 		Version: version, Will: &mqtt.Will{Topic: topic, Payload: []byte("gone"), QoS: mqtt.AtLeastOnce},
 		Retry: mqtt.NoRetry,
-		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			connection, err := new(net.Dialer).DialContext(ctx, "tcp", broker.address)
+		Dial: func(ctx context.Context, protocol, address string) (net.Conn, error) {
+			connection, err := broker.dial(ctx, protocol, address)
 			if err != nil {
 				return nil, err
 			}

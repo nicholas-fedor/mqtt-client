@@ -42,17 +42,21 @@ func connectExchanges() []exchange {
 			bytes: wire.Packet(
 				0x10, wire.Data("MQTT"), []byte{5, 0b1111_0110}, wire.U16(60),
 				wire.Properties(
-					wire.Property(0x11, wire.U32(0xFFFFFFFF)), wire.Property(0x15, wire.Data("SCRAM")), wire.Property(0x16, wire.Data([]byte{1})),
-					[]byte{0x17, 0}, []byte{0x19, 1}, wire.Property(0x21, wire.U16(10)), wire.Property(0x22, wire.U16(20)),
+					wire.Property(0x11, wire.U32(0xFFFFFFFF)), wire.Property(0x15, wire.Data("SCRAM")),
+					wire.Property(0x16, wire.Data([]byte{1})), []byte{0x17, 0}, []byte{0x19, 1},
+					wire.Property(0x21, wire.U16(10)), wire.Property(0x22, wire.U16(20)),
 					wire.Pair("k", "v"), wire.Property(0x27, wire.U32(1000)),
 				),
-				wire.Data("id"), wire.Properties(willBytes), wire.Data("will"), wire.Data("gone"), wire.Data("user"), wire.Data("pass"),
+				wire.Data("id"), wire.Properties(willBytes), wire.Data("will"), wire.Data("gone"),
+				wire.Data("user"), wire.Data("pass"),
 			),
 		},
 		{
 			name: "CONNECT 5.0 with a password alone", version: V5,
 			packet: &Connect{Version: V5, Password: Secret("token")},
-			bytes:  wire.Packet(0x10, wire.Data("MQTT"), []byte{5, 0x40}, wire.U16(0), []byte{0}, wire.Data(""), wire.Data("token")),
+			bytes: wire.Packet(
+				0x10, wire.Data("MQTT"), []byte{5, 0x40}, wire.U16(0), []byte{0}, wire.Data(""), wire.Data("token"),
+			),
 		},
 		{
 			name: "CONNECT 3.1.1 with an empty user name", version: V311,
@@ -95,7 +99,12 @@ func TestConnectRefusedOnRead(t *testing.T) {
 	will := [][]byte{{0}, wire.Data("will"), wire.Data("")}
 
 	testRefusedBytes(t, []refusedBytes{
-		{"protocol name [MQTT-3.1.2-1]", ErrVersion, wire.Packet(0x10, wire.Data("MQIsdp"), []byte{4, 0}, wire.U16(0), wire.Data("id")), 0},
+		{
+			"protocol name [MQTT-3.1.2-1]",
+			ErrVersion,
+			wire.Packet(0x10, wire.Data("MQIsdp"), []byte{4, 0}, wire.U16(0), wire.Data("id")),
+			0,
+		},
 		{"protocol level [MQTT-3.1.2-2]", ErrVersion, connect(3, 0), 0},
 		{"reserved connect flag [MQTT-3.1.2-3]", ErrMalformed, connect(5, 0x01), 0},
 		{"will QoS without a will [MQTT-3.1.2-11]", ErrMalformed, connect(5, 0x08), 0},
@@ -107,7 +116,12 @@ func TestConnectRefusedOnRead(t *testing.T) {
 		{"password flag alone [MQTT-3.1.2-19]", ErrMalformed, connect(5, 0x40), 0},
 		{"user name without its flag [MQTT-3.1.2-16]", ErrMalformed, connect(5, 0x00, wire.Data("user")), 0},
 		{"password without a user name in 3.1.1 [MQTT-3.1.2-22]", ErrMalformed, connect(4, 0x40, wire.Data("p")), 0},
-		{"client identifier missing [MQTT-3.1.3-3]", ErrMalformed, wire.Packet(0x10, wire.Data("MQTT"), []byte{4, 2}, wire.U16(0)), 0},
+		{
+			"client identifier missing [MQTT-3.1.3-3]",
+			ErrMalformed,
+			wire.Packet(0x10, wire.Data("MQTT"), []byte{4, 2}, wire.U16(0)),
+			0,
+		},
 		{
 			"client identifier not UTF-8 [MQTT-3.1.3-4]", ErrMalformed,
 			wire.Packet(0x10, wire.Data("MQTT"), []byte{4, 2}, wire.U16(0), wire.Data("\xff")), 0,

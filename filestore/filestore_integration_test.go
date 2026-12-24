@@ -1,6 +1,8 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build !js
+
 package filestore_test
 
 import (

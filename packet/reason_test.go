@@ -17,7 +17,10 @@ var reasonTable = map[ReasonCode]struct {
 	name    string
 	packets []string
 }{
-	0x00: {"Success", []string{"CONNACK", "PUBACK", "PUBREC", "PUBREL", "PUBCOMP", "SUBACK", "UNSUBACK", "DISCONNECT", "AUTH"}},
+	0x00: {
+		"Success",
+		[]string{"CONNACK", "PUBACK", "PUBREC", "PUBREL", "PUBCOMP", "SUBACK", "UNSUBACK", "DISCONNECT", "AUTH"},
+	},
 	0x01: {"Granted QoS 1", []string{"SUBACK"}},
 	0x02: {"Granted QoS 2", []string{"SUBACK"}},
 	0x04: {"Disconnect with Will Message", []string{"DISCONNECT"}},
