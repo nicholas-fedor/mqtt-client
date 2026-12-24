@@ -209,6 +209,22 @@ Some errors have no call to return to. `OnError` receives them:
 - A refusal of a request to subscribe or unsubscribe that arrives after its call has given up
 - A received message that nobody handled, as `ErrDropped`. When there are many, only one each minute is reported.
 
+### Connecting Through a Proxy
+
+The client connects directly. It does not read `ALL_PROXY` or any other proxy variable. To use a SOCKS5 proxy, set `Dial` to the function from [golang.org/x/net/proxy](https://pkg.go.dev/golang.org/x/net/proxy):
+
+```go
+client, err := mqtt.New(mqtt.Config{
+    Address: "broker.example.com:8883",
+    TLS:     &tls.Config{},
+    Dial:    proxy.Dial,
+})
+```
+
+- `proxy.Dial` takes the proxy from `ALL_PROXY`, such as `socks5://proxy.example.com:1080`. Hosts in `NO_PROXY` get a direct connection.
+- It supports only SOCKS5. When `ALL_PROXY` names another kind of proxy, it connects directly and returns no error.
+- Connections over WebSocket use the proxy of their HTTP client instead.
+
 ### Connecting Over WebSocket
 
 WebSocket support is a module of its own, so other programs do not depend on it.

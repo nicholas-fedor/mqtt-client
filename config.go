@@ -26,6 +26,9 @@ type Config struct {
 	// port, and it has to return when the context ends. The connection must outlive the context. With
 	// TLS set, the client runs TLS over the connection.
 	//
+	// Without a dial function the client connects directly. It does not read the proxy variables of the environment,
+	// such as ALL_PROXY.
+	//
 	// The Close method of the connection has to end every read and write that waits, and must not wait long itself.
 	//
 	// [Client.Connect] tries again after an error of Dial, unless a certificate does not check out. An error with a
