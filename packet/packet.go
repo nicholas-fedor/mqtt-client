@@ -3,7 +3,10 @@
 
 package packet
 
-import "fmt"
+import (
+	"fmt"
+	"sync"
+)
 
 // Packet is a packet of MQTT. The types of this package are the only ones.
 type Packet interface {
@@ -11,8 +14,6 @@ type Packet interface {
 	Type() Type
 	// decode takes the fields that follow the length of the packet.
 	decode(in *decoder)
-	// encode writes the fields that follow the length of the packet.
-	encode(out *encoder)
 }
 
 const (
@@ -44,6 +45,9 @@ var blanks = [...]func() Packet{
 	TypeAuth:        func() Packet { return new(Auth) },
 }
 
+// encoders holds encoders for the next packets, so that a packet needs no memory for one.
+var encoders sync.Pool
+
 // Append writes a packet to the end of a slice.
 //
 // It refuses a packet that breaks a rule of its version. That includes one that sets something its
@@ -58,19 +62,30 @@ var blanks = [...]func() Packet{
 //   - []byte: the extended slice, or dst as it was after an error.
 //   - error: an error that says what is wrong with the packet.
 func Append(dst []byte, version Version, packet Packet) ([]byte, error) {
-	kind := packet.Type()
 	if connect, ok := packet.(*Connect); ok {
 		version = connect.Version
 	}
 
-	if !version.supported() {
-		return dst, fmt.Errorf("writing %s: %w: %s", kind, ErrVersion, version)
+	out, ok := encoders.Get().(*encoder)
+	if !ok {
+		out = new(encoder)
 	}
 
+	defer func() {
+		// An encoder that waits must not keep the memory of a packet.
+		*out = encoder{}
+		encoders.Put(out)
+	}()
+
 	start := len(dst)
-	out := encoder{err: nil, data: dst, payload: nil, version: version, flags: fixedFlags(kind)}
-	packet.encode(&out)
-	out.prefix(start, len(out.data)-start+len(out.payload), byte(kind)<<typeShift|out.flags)
+
+	*out = encoder{err: nil, data: dst, payload: nil, version: version, flags: 0}
+	if !version.supported() {
+		out.fail(fmt.Errorf("%w: %s", ErrVersion, version))
+	}
+
+	kind := out.packet(packet)
+	out.prefix(start, len(out.data)-start+len(out.payload), byte(kind)<<typeShift|fixedFlags(kind)|out.flags)
 
 	if out.err != nil {
 		return dst, fmt.Errorf("writing %s: %w", kind, out.err)

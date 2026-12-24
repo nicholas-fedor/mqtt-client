@@ -100,6 +100,84 @@ func (e *encoder) outcome(kind Type, code ReasonCode, properties *Properties) {
 	}
 }
 
+// packet writes the fields that follow the length of a packet.
+//
+// A call through the interface would move every packet to the heap. The calls here do not.
+//
+// Parameters:
+//   - packet: the packet.
+//
+// Returns:
+//   - Type: the type of the packet, or 0 when it is not a type of this package.
+func (e *encoder) packet(packet Packet) Type { //nolint:cyclop,funlen // It has a case for each type.
+	switch packet := packet.(type) {
+	case *Connect:
+		packet.encode(e)
+
+		return packet.Type()
+	case *ConnAck:
+		packet.encode(e)
+
+		return packet.Type()
+	case *Publish:
+		packet.encode(e)
+
+		return packet.Type()
+	case *PubAck:
+		packet.encode(e)
+
+		return packet.Type()
+	case *PubRec:
+		packet.encode(e)
+
+		return packet.Type()
+	case *PubRel:
+		packet.encode(e)
+
+		return packet.Type()
+	case *PubComp:
+		packet.encode(e)
+
+		return packet.Type()
+	case *Subscribe:
+		packet.encode(e)
+
+		return packet.Type()
+	case *SubAck:
+		packet.encode(e)
+
+		return packet.Type()
+	case *Unsubscribe:
+		packet.encode(e)
+
+		return packet.Type()
+	case *UnsubAck:
+		packet.encode(e)
+
+		return packet.Type()
+	case *PingReq:
+		packet.encode(e)
+
+		return packet.Type()
+	case *PingResp:
+		packet.encode(e)
+
+		return packet.Type()
+	case *Disconnect:
+		packet.encode(e)
+
+		return packet.Type()
+	case *Auth:
+		packet.encode(e)
+
+		return packet.Type()
+	default:
+		e.fail(malformedf("not a packet of this package"))
+
+		return 0
+	}
+}
+
 // packetID writes a packet identifier, which is never 0.
 //
 // Parameters:

@@ -65,7 +65,7 @@ func (o *outbox) abandon(message *Message, reason error) Outcome {
 // add puts a message at the end of the queue.
 //
 // Parameters:
-//   - publish: the message. The outbox keeps it and nobody can change it from now on.
+//   - publish: the message. The outbox keeps what it points to, and nobody can change that from now on.
 //   - now: the time.
 //
 // Returns:
@@ -78,7 +78,7 @@ func (o *outbox) add(publish *packet.Publish, now time.Time) (*Message, error) {
 	}
 
 	message := &Message{
-		expires: time.Time{}, outcome: Outcome{Err: nil, Properties: nil, Code: packet.Success}, publish: publish,
+		expires: time.Time{}, outcome: Outcome{Err: nil, Properties: nil, Code: packet.Success}, publish: *publish,
 		done: make(chan struct{}), previous: nil, next: nil, size: size, order: 0, id: 0, stage: stageWaiting,
 		counted: false, abandoned: false,
 	}

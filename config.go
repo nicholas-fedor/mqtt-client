@@ -11,6 +11,7 @@ import (
 	"math"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nicholas-fedor/mqtt-client/packet"
@@ -148,11 +149,14 @@ const (
 	defaultSendMaximum    = 20
 )
 
-// usualSize is the number of bytes that most packets need without a payload.
-const usualSize = 128
+// usualSize is the number of bytes in which most packets fit without a payload.
+const usualSize = 1024
 
 // maxKeepAlive is the longest keep alive that a CONNECT packet can hold.
 const maxKeepAlive = math.MaxUint16 * time.Second
+
+// buffers holds memory for the next checks, so that a check of a usual packet needs none of its own.
+var buffers sync.Pool
 
 // check checks a packet before there is a connection, so that a mistake does not wait for one.
 //
@@ -162,7 +166,14 @@ const maxKeepAlive = math.MaxUint16 * time.Second
 // Returns:
 //   - error: an error that says what is wrong, or nil. Another version can turn out to be in use later.
 func (c *Config) check(outgoing packet.Packet) error {
-	_, err := packet.Append(make([]byte, 0, usualSize), c.versions(0)[0], outgoing)
+	buffer, ok := buffers.Get().(*[usualSize]byte)
+	if !ok {
+		buffer = new([usualSize]byte)
+	}
+
+	defer buffers.Put(buffer)
+
+	_, err := packet.Append(buffer[:0], c.versions(0)[0], outgoing)
 
 	return err //nolint:wrapcheck // The error names the packet.
 }

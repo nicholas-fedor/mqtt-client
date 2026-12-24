@@ -45,7 +45,7 @@ type Result struct {
 //   - error: a [*ReasonError] when the broker refuses the message, another error, or nil. It is an
 //     [ErrUnconfirmed] when the broker may have the message.
 func (c *Client) Publish(ctx context.Context, message Message) (Result, error) {
-	publication, err := c.PublishAsync(ctx, message)
+	queued, err := c.enqueue(ctx, message)
 	if err != nil {
 		return Result{}, err
 	}
@@ -53,10 +53,10 @@ func (c *Client) Publish(ctx context.Context, message Message) (Result, error) {
 	var outcome session.Outcome
 
 	select {
-	case <-publication.Done():
-		outcome = publication.message.Outcome()
+	case <-queued.Done():
+		outcome = queued.Outcome()
 	case <-ctx.Done():
-		outcome = c.session.abandon(publication.message, c.session.lapse(ctx))
+		outcome = c.session.abandon(queued, c.session.lapse(ctx))
 	}
 
 	return newResult(outcome.Properties, outcome.Code), outcome.Err
@@ -72,19 +72,32 @@ func (c *Client) Publish(ctx context.Context, message Message) (Result, error) {
 //   - *Publication: the message on its way to the broker.
 //   - error: the reason why the message is not in the queue, or nil.
 func (c *Client) PublishAsync(ctx context.Context, message Message) (*Publication, error) {
-	message.detach()
-
-	publish, err := message.publish(c.config.check)
-	if err != nil {
-		return nil, err
-	}
-
-	queued, err := c.session.publish(ctx, publish)
+	queued, err := c.enqueue(ctx, message)
 	if err != nil {
 		return nil, err
 	}
 
 	return &Publication{session: c.session, message: queued}, nil
+}
+
+// enqueue checks a message and puts it in the queue.
+//
+// Parameters:
+//   - ctx: bounds the wait for room in the queue.
+//   - message: the message. The client keeps no reference to its memory.
+//
+// Returns:
+//   - *session.Message: the message in the queue.
+//   - error: the reason why the message is not in the queue, or nil.
+func (c *Client) enqueue(ctx context.Context, message Message) (*session.Message, error) {
+	message.detach()
+
+	publish, err := message.publish(c.config)
+	if err != nil {
+		return nil, err
+	}
+
+	return c.session.publish(ctx, &publish)
 }
 
 // Done returns a channel that is closed when the outcome is known.

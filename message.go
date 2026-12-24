@@ -106,18 +106,18 @@ func (m *Message) properties() *packet.Properties {
 // publish checks the message and returns its PUBLISH packet.
 //
 // Parameters:
-//   - check: checks a packet before there is a connection.
+//   - config: the configuration, which knows the version to check the packet against.
 //
 // Returns:
-//   - *packet.Publish: the packet without a packet identifier. It shares memory with the message.
+//   - packet.Publish: the packet without a packet identifier. It shares memory with the message.
 //   - error: an error that says what is wrong, or nil.
-func (m *Message) publish(check func(outgoing packet.Packet) error) (*packet.Publish, error) {
+func (m *Message) publish(config *Config) (packet.Publish, error) {
 	err := m.check()
 	if err != nil {
-		return nil, fmt.Errorf("message for %s: %w", errtext.Quote(m.Topic), err)
+		return packet.Publish{}, fmt.Errorf("message for %s: %w", errtext.Quote(m.Topic), err)
 	}
 
-	publish := &packet.Publish{
+	publish := packet.Publish{
 		Properties: m.properties(), Topic: m.Topic, Payload: nil, PacketID: 0, QoS: m.QoS, Duplicate: false,
 		Retain: m.Retain,
 	}
@@ -127,9 +127,9 @@ func (m *Message) publish(check func(outgoing packet.Packet) error) (*packet.Pub
 	}
 
 	// Any payload is valid. The check goes without it, because it copies the packet.
-	err = check(publish)
+	err = config.check(&publish)
 	if err != nil {
-		return nil, err
+		return packet.Publish{}, err
 	}
 
 	publish.PacketID = 0

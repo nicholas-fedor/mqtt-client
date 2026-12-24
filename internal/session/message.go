@@ -16,15 +16,15 @@ import (
 type Message struct {
 	// expires is when the message expires, or the zero time.
 	expires time.Time
-	// publish is the message without a packet identifier. Nobody changes it. After the PUBREC packet only
-	// the topic is left, and once the outcome is known it is nil.
-	publish *packet.Publish
 	// done is closed when the outcome is known.
 	done chan struct{}
 	// previous and next are the neighbors in the queue.
 	previous, next *Message
 	// outcome holds what is known of the outcome. It is final when done is closed.
 	outcome Outcome
+	// publish is the message without a packet identifier. Nobody changes it. After the PUBREC packet only
+	// the topic is left, and once the outcome is known it is empty.
+	publish packet.Publish
 	// size is the memory that the message takes in the queue.
 	size int
 	// order is the place of the message among those that were sent, or that of its PUBREL packet.
@@ -155,7 +155,7 @@ func (m *Message) finish(outcome Outcome) {
 	m.outcome = outcome
 	m.stage = stageDone
 	// The application can keep the message for its outcome, and the payload would stay with it.
-	m.publish = nil
+	m.publish = packet.Publish{}
 
 	close(m.done)
 }
@@ -168,7 +168,7 @@ func (m *Message) finish(outcome Outcome) {
 // Returns:
 //   - packet.Publish: the packet. It shares memory with the message.
 func (m *Message) packet(now time.Time) packet.Publish {
-	publish := *m.publish
+	publish := m.publish
 
 	publish.PacketID = m.id
 	publish.Duplicate = m.stage == stageSent

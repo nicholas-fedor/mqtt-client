@@ -131,7 +131,7 @@ func (o *outbox) release(message *Message, outcome Outcome) {
 	message.order = o.order
 	message.stage = stageReleased
 	message.outcome = outcome
-	message.publish = &packet.Publish{
+	message.publish = packet.Publish{
 		Properties: nil, Topic: message.publish.Topic, Payload: nil, PacketID: 0, QoS: packet.ExactlyOnce,
 		Duplicate: false, Retain: false,
 	}
