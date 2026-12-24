@@ -110,6 +110,12 @@ func New(config Config) (*Client, error) { //nolint:gocritic // The client keeps
 // Returns:
 //   - error: a [*ReasonError] when the broker refuses the client, another error, or nil.
 func (c *Client) Connect(ctx context.Context) error {
+	_, err := c.current()
+	if err == nil {
+		// A program can call Connect before each message, so this must not set up a wait.
+		return nil
+	}
+
 	ctx, release := within(ctx, c.life)
 	defer release()
 
@@ -215,7 +221,7 @@ func (c *Client) claim(ctx context.Context) (bool, error) {
 
 		first = c.occupy()
 
-		return first || c.transport != nil && c.transport.life.Err() == nil
+		return first || c.isOpen()
 	})
 
 	switch {
@@ -249,13 +255,21 @@ func (c *Client) current() (*transport, error) {
 	switch {
 	case c.life.Err() != nil:
 		return nil, context.Cause(c.life)
+	case c.isOpen():
+		return c.transport, nil
 	case c.transport == nil:
 		return nil, ErrConnectionLost
-	case c.transport.life.Err() != nil:
-		return nil, context.Cause(c.transport.life)
 	default:
-		return c.transport, nil
+		return nil, context.Cause(c.transport.life)
 	}
+}
+
+// isOpen reports whether there is an open connection. The caller holds mu.
+//
+// Returns:
+//   - bool: true when there is one. It is false once the connection has begun to end.
+func (c *Client) isOpen() bool {
+	return c.transport != nil && c.transport.life.Err() == nil
 }
 
 // lose notes the end of a connection.

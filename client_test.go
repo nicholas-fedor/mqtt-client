@@ -186,6 +186,19 @@ func TestClientStops(t *testing.T) {
 	})
 }
 
+// TestClientConnectWhileConnected proves that Connect has no effect and allocates no memory while there is a connection,
+// even after the end of its context. The test does not run in parallel, because the memory of other tests would count too.
+func TestClientConnectWhileConnected(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, _ := opened(t, Config{}, accepted)
+
+		ended, end := context.WithCancel(t.Context())
+		end()
+
+		assert.Zero(t, testing.AllocsPerRun(100, func() { require.NoError(t, client.Connect(ended)) }))
+	})
+}
+
 // TestClientConnectWhileTheConnectionEnds proves that Connect does not open a second connection while the
 // client still waits for the broker to close the first one, and that it tells why the client stops.
 func TestClientConnectWhileTheConnectionEnds(t *testing.T) {
