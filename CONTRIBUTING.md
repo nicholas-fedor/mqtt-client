@@ -34,6 +34,7 @@ Thank you for helping with the client. This guide explains how to work on it and
 | [golangci-lint](https://golangci-lint.run) v2 | `task fmt` and `task lint` |
 | [betteralign](https://github.com/dkorunic/betteralign) | Aligning struct fields in `task fmt` and `task lint` |
 | [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck) | `task vuln` |
+| [Node.js](https://nodejs.org) 22 or later | The tests for browsers in `task test` and `task test:brokers` |
 
 ```sh
 git clone https://github.com/nicholas-fedor/mqtt-client.git
@@ -48,19 +49,20 @@ The race detector needs cgo and a C toolchain. Where there is none, set `MQTT_CL
 Every change must pass `task check`. It runs these tasks in order:
 
 1. `fmt` formats the code with golangci-lint and aligns struct fields with betteralign.
-2. `vet` runs go vet for the host, then for linux/arm64, linux/386, darwin/arm64 and windows/amd64.
+2. `vet` runs go vet for the host, then for linux/arm64, linux/386, darwin/arm64, windows/amd64 and js/wasm.
 3. `modernize` fails when `go fix` suggests a change. `FIX=true task modernize` applies them.
-4. `test` runs every test with the race detector and fails below 80% coverage.
-5. `lint` checks that `go.mod` is tidy, then runs golangci-lint and betteralign. It must report 0 issues.
+4. `test` runs every test with the race detector, then the tests for browsers in Node. It fails below 80% coverage.
+5. `lint` checks that `go.mod` is tidy, then runs golangci-lint and betteralign for the host and for js/wasm. It must report 0 issues.
 6. `vuln` reports known vulnerabilities with govulncheck.
 
-CI runs the tests on Linux, macOS and Windows, and those against brokers on Linux. It also runs golangci-lint, gosec and govulncheck. It has no coverage gate, so only `task check` runs the whole gate.
+CI runs the tests on Linux, macOS and Windows. Those against brokers and those for browsers run on Linux. It also runs golangci-lint, gosec and govulncheck. It has no coverage gate, so only `task check` runs the whole gate.
 
 ## Other Tasks
 
 | Task | What it does |
 | --- | --- |
 | `task bench` | Runs the benchmarks with allocation counts |
+| `task test:browser` | Runs only the tests for browsers |
 | `task test:brokers` | Tests the client against Mosquitto, EMQX and NATS in containers. It needs Docker Compose, or the command in `MQTT_CLIENT_COMPOSE` |
 | `task fuzz` | Runs each fuzz target for 30 seconds. `FUZZTIME=10m` sets another length |
 | `task update` | Updates every dependency to its latest release and tidies each `go.mod` |
@@ -95,7 +97,7 @@ An option that a connection cannot carry is an error. Never drop one silently.
 
 ### Dependencies
 
-Production code in the core module imports only the standard library and the module's own packages. The `websocket` module does not import the core module, so each can be updated on its own. `packet` and `filestore` import nothing of the module. Tests may also import testify. depguard enforces these rules.
+Production code in the core module imports only the standard library and the module's own packages. The `websocket` module does not import the core module, so each can be updated on its own. Its part for browsers imports only the standard library. `packet` and `filestore` import nothing of the module. Tests may also import testify. depguard enforces these rules.
 
 ### Untrusted Input
 
@@ -140,10 +142,11 @@ Each production file has a white-box test file. A package can also have the othe
 - **Style:** tests are table-driven with `t.Run` and call `t.Parallel()` wherever it is safe. Every test, table and helper has a doc comment. testify's `require` makes fatal checks and `assert` the rest.
 - **Requirements:** a test that proves a requirement names its number, such as `MQTT-3.1.2-20`, in its doc comment or in the name of the case.
 - **Bytes:** tests of the client compare the bytes on the connection with those of `internal/mqtttest`. It does not use `packet`, so a mistake in one shows up against the other.
-- **Time:** tests that depend on time use `testing/synctest`. Only the tests against brokers wait on the real clock.
+- **Time:** tests that depend on time use `testing/synctest`. Only the tests against brokers and those for browsers wait on the real clock.
 - **Fuzzing:** a crasher stays as a regression seed under the package's `testdata/fuzz/<FuzzName>/`.
 - **Network:** `go test` never leaves the machine. It skips the tests against brokers unless `MQTT_CLIENT_COMPOSE` is set.
 - **Brokers:** a scenario in `internal/interop` runs against every broker, in each version that the broker speaks. The images in its `compose.yaml` are pinned by digest.
+- **Browsers:** every test also runs in Node for js/wasm, except those that need a store on disk or an HTTP server. The unit tests in `websocket` replace the global `WebSocket` object with one of their own, so they do not run in parallel there. The `browser` scenario in `internal/interop` runs the other scenarios in Node against the brokers. A scenario sets `host` when a browser lacks something that it needs.
 - **Bugs:** a test that exposes a bug stays in the suite. Fix the bug rather than weaken the test.
 
 ## Documentation
@@ -195,7 +198,7 @@ The project uses [Conventional Commits](https://www.conventionalcommits.org) wit
   - <flat bullet>
   ```
 
-- State in the body that `task check` passes. Every CI check must pass too.
+- Every CI check must pass.
 
 ## Semantic Releases
 

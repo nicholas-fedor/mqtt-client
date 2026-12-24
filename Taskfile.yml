@@ -13,6 +13,11 @@ vars:
   # no C toolchain exists.
   RACE:
     sh: echo "${MQTT_CLIENT_RACE--race}"
+  # BROWSER turns a Go command to a browser, and NODE runs a test there. Node has the WebSocket object of one.
+  # Go has a script that calls Node with this stack size, but Windows cannot run it. The inner quotes are for Go,
+  # because its path can have a space.
+  BROWSER: GOOS=js GOARCH=wasm
+  NODE: -exec="node --stack-size=8192 '$(go env GOROOT)/lib/wasm/wasm_exec_node.js'"
 
 tasks:
   default:
@@ -28,9 +33,10 @@ tasks:
           cd "{{.ITEM}}"
           golangci-lint fmt --config "{{.LINT_CONFIG}}" ./...
           betteralign -apply ./...
+          {{.BROWSER}} betteralign -apply ./...
 
   vet:
-    desc: "Run go vet for the host and for Linux, macOS and Windows without cgo"
+    desc: "Run go vet for the host, for Linux, macOS and Windows without cgo, and for browsers"
     cmds:
       - for: { var: MODULES }
         cmd: |
@@ -40,6 +46,7 @@ tasks:
           GOOS=linux GOARCH=386 CGO_ENABLED=0 go vet ./...
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
+          {{.BROWSER}} go vet ./...
 
   modernize:
     desc: "Fail when go fix suggests modernizations, or apply them with FIX=true"
@@ -49,8 +56,9 @@ tasks:
           cd "{{.ITEM}}"
           if [ "{{.FIX}}" = "true" ]; then
             go fix ./...
+            {{.BROWSER}} go fix ./...
           else
-            out="$(go fix -diff ./...)"
+            out="$(go fix -diff ./... && {{.BROWSER}} go fix -diff ./...)"
             if [ -n "$out" ]; then
               echo "$out"
               echo "go fix suggests changes, run FIX=true task modernize"
@@ -59,23 +67,37 @@ tasks:
           fi
 
   test:
-    desc: "Run tests with race detection and a coverage gate"
+    desc: "Run tests with race detection and a coverage gate, then those for browsers"
+    cmds:
+      - for: { var: MODULES }
+        task: test:module
+        vars: { MODULE: "{{.ITEM}}", FLAGS: "{{.RACE}}" }
+      - task: test:browser
+
+  test:browser:
+    desc: "Run the tests for browsers in Node, with a coverage gate"
+    cmds:
+      - for: { var: MODULES }
+        task: test:module
+        vars: { MODULE: "{{.ITEM}}", PLATFORM: "{{.BROWSER}}", FLAGS: "{{.NODE}}" }
+
+  test:module:
+    internal: true
     vars:
       COVERAGE_MIN: "80"
     cmds:
-      - for: { var: MODULES }
-        cmd: |
-          cd "{{.ITEM}}"
-          go test {{.RACE}} -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
-          # A module that only holds tests has nothing to cover.
-          grep -q '\.go:' coverage.out || exit 0
-          go tool cover -func=coverage.out \
-            | awk -v module="{{.ITEM}}" -v min={{.COVERAGE_MIN}} '/^total:/ { gsub(/%/, "", $3);
-                if ($3 + 0 < min + 0) {
-                  printf "%s: coverage %.1f%% is below the %s%% gate\n", module, $3, min
-                  exit 1
-                }
-                printf "%s: coverage %.1f%% meets the %s%% gate\n", module, $3, min }'
+      - |
+        cd "{{.MODULE}}"
+        {{.PLATFORM}} go test {{.FLAGS}} -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+        # A module that only holds tests has nothing to cover.
+        grep -q '\.go:' coverage.out || exit 0
+        go tool cover -func=coverage.out \
+          | awk -v module="{{.MODULE}}" -v min={{.COVERAGE_MIN}} '/^total:/ { gsub(/%/, "", $3);
+              if ($3 + 0 < min + 0) {
+                printf "%s: coverage %.1f%% is below the %s%% gate\n", module, $3, min
+                exit 1
+              }
+              printf "%s: coverage %.1f%% meets the %s%% gate\n", module, $3, min }'
 
   test:brokers:
     desc: "Test the client against brokers in containers"
@@ -92,6 +114,8 @@ tasks:
           go mod tidy -diff
           golangci-lint run --config "{{.LINT_CONFIG}}" ./...
           betteralign ./...
+          {{.BROWSER}} golangci-lint run --config "{{.LINT_CONFIG}}" ./...
+          {{.BROWSER}} betteralign ./...
 
   bench:
     desc: "Run benchmarks"

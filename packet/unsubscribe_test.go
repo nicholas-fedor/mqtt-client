@@ -48,7 +48,12 @@ func TestUnsubscribeRefusedOnRead(t *testing.T) {
 
 	testRefusedBytes(t, []refusedBytes{
 		{"UNSUBSCRIBE without a filter [MQTT-3.10.3-2]", ErrProtocol, wire.Packet(0xA2, wire.U16(1)), V311},
-		{"UNSUBSCRIBE with a bad filter [MQTT-3.10.3-1]", ErrMalformed, wire.Packet(0xA2, wire.U16(1), wire.Data("a#")), V311},
+		{
+			"UNSUBSCRIBE with a bad filter [MQTT-3.10.3-1]",
+			ErrMalformed,
+			wire.Packet(0xA2, wire.U16(1), wire.Data("a#")),
+			V311,
+		},
 		{
 			"UNSUBSCRIBE with packet identifier 0 [MQTT-2.3.1-1]", ErrProtocol,
 			wire.Packet(0xA2, wire.U16(0), wire.Data("a")), V311,

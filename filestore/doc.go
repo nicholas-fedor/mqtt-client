@@ -19,6 +19,6 @@
 //
 // # Platforms
 //
-// The store locks its directory. On a system where Go has no file locks, such as Plan 9, [Open] fails with
-// [errors.ErrUnsupported].
+// The store locks its directory. On a system where Go has no file locks, such as Plan 9 or a browser, [Open] fails
+// with [errors.ErrUnsupported].
 package filestore

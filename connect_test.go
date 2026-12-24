@@ -115,7 +115,11 @@ func TestWillPacket(t *testing.T) {
 	t.Parallel()
 
 	will := Will{Topic: "t", ContentType: "text/plain", Delay: math.MaxInt64}
-	assert.Equal(t, &packet.Properties{ContentType: "text/plain", WillDelayInterval: math.MaxUint32}, will.packet().Properties)
+	assert.Equal(
+		t,
+		&packet.Properties{ContentType: "text/plain", WillDelayInterval: math.MaxUint32},
+		will.packet().Properties,
+	)
 }
 
 // TestConfigVersions proves that the client starts with the version that worked last, and that it does

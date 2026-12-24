@@ -71,7 +71,11 @@ func TestTransportDisconnectByTheBroker(t *testing.T) {
 		broker.Send(wire.Packet(0xE0, []byte{0x8E}, wire.Properties(wire.Property(0x1F, wire.Data("bye")))))
 		broker.ExpectClose()
 		<-client.Done()
-		require.EqualError(t, client.Err(), `client is closed: connection lost: broker ended the connection: Session taken over (0x8E): "bye"`)
+		require.EqualError(
+			t,
+			client.Err(),
+			`client is closed: connection lost: broker ended the connection: Session taken over (0x8E): "bye"`,
+		)
 		assertReason(t, packet.SessionTakenOver, client.Err())
 	})
 }
@@ -161,7 +165,10 @@ func TestTransportKeepsTheFarewell(t *testing.T) {
 		next func(client *Client, broker *wire.Broker)
 	}{
 		{"broker breaks the protocol", func(_ *Client, broker *wire.Broker) { broker.Send(pingReq) }},
-		{"DisconnectWithWill", func(client *Client, _ *wire.Broker) { client.transport.leave(packet.DisconnectWithWill, nil) }},
+		{
+			"DisconnectWithWill",
+			func(client *Client, _ *wire.Broker) { client.transport.leave(packet.DisconnectWithWill, nil) },
+		},
 	}
 
 	for _, test := range tests {

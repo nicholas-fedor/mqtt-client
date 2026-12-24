@@ -1,13 +1,14 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build !js
+
 package websocket
 
 import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -34,9 +35,6 @@ type slowConn struct {
 	net.Conn
 }
 
-// errStub is an error for the tests.
-var errStub = errors.New("stub")
-
 // Write writes to the connection.
 func (s slowConn) Write(buffer []byte) (int, error) {
 	time.Sleep(time.Duration(len(buffer)) * time.Second >> 14)
@@ -54,15 +52,6 @@ func (h *hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	h.conn = conn
 
 	return conn, buffers, nil
-}
-
-// start makes a call on its own, and returns its result.
-func start(call func() error) <-chan error {
-	result := make(chan error, 1)
-
-	go func() { result <- call() }()
-
-	return result
 }
 
 // closing returns the error with which a read of the broker ends.

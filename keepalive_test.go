@@ -34,7 +34,8 @@ func TestKeepAliveNext(t *testing.T) {
 		},
 		{
 			name: "broker is silent", now: 30 * second, arrival: 0, wait: 10 * second, ping: true,
-			before: keepAlive{lastWrite: 29 * second}, after: keepAlive{lastWrite: 29 * second, pinged: 30 * second, waits: true},
+			before: keepAlive{lastWrite: 29 * second},
+			after:  keepAlive{lastWrite: 29 * second, pinged: 30 * second, waits: true},
 		},
 		{
 			name: "broker has reacted", now: 40 * second, arrival: 31 * second, wait: 20 * second,
@@ -89,7 +90,12 @@ func TestKeepAlive(t *testing.T) {
 		{"default", accepted, Config{}, 45 * time.Second},
 		{"3.1.1", accepted311, Config{Version: V311, KeepAlive: 8 * time.Second}, 6 * time.Second},
 		{"broker", acceptedWith(wire.Property(0x13, wire.U16(20))), Config{}, 15 * time.Second},
-		{"broker, against none", acceptedWith(wire.Property(0x13, wire.U16(4))), Config{KeepAlive: NoKeepAlive}, 3 * time.Second},
+		{
+			"broker, against none",
+			acceptedWith(wire.Property(0x13, wire.U16(4))),
+			Config{KeepAlive: NoKeepAlive},
+			3 * time.Second,
+		},
 		{"longest", accepted, Config{KeepAlive: maxKeepAlive}, maxKeepAlive * 3 / 4},
 	}
 

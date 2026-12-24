@@ -196,7 +196,10 @@ func repeated(topic string, qos packet.QoS, id uint16) *packet.Publish {
 func subscribeTo(id uint16, filters ...string) *packet.Subscribe {
 	subscribe := &packet.Subscribe{PacketID: id}
 	for _, filter := range filters {
-		subscribe.Subscriptions = append(subscribe.Subscriptions, packet.Subscription{Filter: filter, QoS: packet.AtLeastOnce})
+		subscribe.Subscriptions = append(
+			subscribe.Subscriptions,
+			packet.Subscription{Filter: filter, QoS: packet.AtLeastOnce},
+		)
 	}
 
 	return subscribe

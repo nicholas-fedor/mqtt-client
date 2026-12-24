@@ -27,9 +27,10 @@ func connAckExchanges() []exchange {
 			}},
 			bytes: wire.Packet(0x20, []byte{1, 0}, wire.Properties(
 				wire.Property(0x11, wire.U32(5)), wire.Property(0x12, wire.Data("auto")), wire.Property(0x13, wire.U16(0)),
-				wire.Property(0x15, wire.Data("SCRAM")), wire.Property(0x16, wire.Data("end")), wire.Property(0x1A, wire.Data("base")),
-				wire.Property(0x1C, wire.Data("other")), wire.Property(0x1F, wire.Data("hi")), wire.Property(0x21, wire.U16(1)),
-				wire.Property(0x22, wire.U16(2)), []byte{0x24, 1}, []byte{0x25, 0}, wire.Pair("k", ""),
+				wire.Property(0x15, wire.Data("SCRAM")), wire.Property(0x16, wire.Data("end")),
+				wire.Property(0x1A, wire.Data("base")), wire.Property(0x1C, wire.Data("other")),
+				wire.Property(0x1F, wire.Data("hi")), wire.Property(0x21, wire.U16(1)), wire.Property(0x22, wire.U16(2)),
+				[]byte{0x24, 1}, []byte{0x25, 0}, wire.Pair("k", ""),
 				wire.Property(0x27, wire.U32(9)), []byte{0x28, 1}, []byte{0x29, 0}, []byte{0x2A, 1},
 			)),
 		},

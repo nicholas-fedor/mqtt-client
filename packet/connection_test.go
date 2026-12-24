@@ -28,7 +28,9 @@ func connectionExchanges() []exchange {
 			packet: &Disconnect{ReasonCode: ServerMoved, Properties: &Properties{
 				SessionExpiryInterval: new(uint32(0)), ServerReference: "other",
 			}},
-			bytes: wire.Packet(0xE0, []byte{0x9D}, wire.Properties(wire.Property(0x11, wire.U32(0)), wire.Property(0x1C, wire.Data("other")))),
+			bytes: wire.Packet(0xE0, []byte{0x9D}, wire.Properties(
+				wire.Property(0x11, wire.U32(0)), wire.Property(0x1C, wire.Data("other")),
+			)),
 		},
 		{name: "DISCONNECT 3.1.1", version: V311, packet: &Disconnect{}, bytes: []byte{0xE0, 0}},
 		{
