@@ -9,7 +9,8 @@ import (
 	"strconv"
 )
 
-// StatusError reports a server that answers the request for a WebSocket connection with something else.
+// StatusError reports a server that answers the request for a WebSocket connection with something else. That can
+// be a redirect without a valid URL.
 //
 // It also reports a proxy that refuses a tunnel of the module. A browser hides the answer, so a program never gets this
 // error there.

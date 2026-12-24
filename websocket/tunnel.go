@@ -168,7 +168,7 @@ func (t *tunnel) request(ctx context.Context, conn net.Conn, target string) erro
 	for response == nil || response.StatusCode < http.StatusOK {
 		response, err = http.ReadResponse(buffer, request) //nolint:bodyclose // The connection is the body.
 		if err != nil {
-			return fmt.Errorf("asking the proxy for a tunnel: %w", err)
+			return fmt.Errorf("asking the proxy for a tunnel: %w", conceal(ctx, err))
 		}
 	}
 

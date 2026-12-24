@@ -13,7 +13,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync/atomic"
 
@@ -73,34 +72,6 @@ func checkOptions(options Options) error {
 	return nil
 }
 
-// describe describes the error of an attempt to connect.
-//
-// Parameters:
-//   - response: the answer of the server, or nil.
-//   - failure: the error.
-//
-// Returns:
-//   - error: the description. It does not hold the URL, which can have a token.
-func describe(response *http.Response, failure error) error {
-	agreed := response != nil && response.StatusCode == http.StatusSwitchingProtocols
-
-	if request, ok := errors.AsType[*url.Error](failure); ok {
-		failure = fmt.Errorf("HTTP request: %w", request.Err)
-	}
-
-	switch {
-	case errors.Is(failure, websocket.ErrBadStatus):
-		return &StatusError{Code: response.StatusCode, proxy: false}
-	case agreed && !strings.EqualFold(response.Header.Get("Sec-WebSocket-Protocol"), subprotocol):
-		return &permanentError{err: fmt.Errorf("%w: %w", ErrSubprotocol, failure)}
-	case agreed || errors.Is(failure, http.ErrSchemeMismatch):
-		// The server breaks the rules of WebSocket, or it does not speak TLS.
-		return &permanentError{err: failure}
-	default:
-		return failure
-	}
-}
-
 // open connects to a broker.
 //
 // Parameters:
@@ -136,47 +107,24 @@ func open(ctx context.Context, address string, options Options) (net.Conn, error
 	return &conn{Conn: stream, network: upgrade.network, closed: atomic.Bool{}}, nil
 }
 
-// refusal makes the refusal of a redirect permanent, because the next attempt gets the same redirect.
-//
-// Parameters:
-//   - failure: what the CheckRedirect function of the application returned.
-//
-// Returns:
-//   - error: the permanent error. It is the failure itself when that is no refusal, or when it has a method Permanent
-//     that decides.
-func refusal(failure error) error {
-	_, decides := errors.AsType[interface {
-		error
-		Permanent() bool
-	}](failure)
-	_, network := errors.AsType[net.Error](failure)
-
-	switch {
-	case failure == nil, decides:
-		return failure
-	case failure == http.ErrUseLastResponse: //nolint:err113,errorlint // The HTTP client compares it in the same way.
-		// The redirect becomes the answer of the server.
-		return failure
-	case network, errors.Is(failure, context.Canceled):
-		// The function could not decide, such as when it ran out of time.
-		return failure
-	default:
-		return &permanentError{err: failure}
-	}
-}
-
 // RoundTrip carries out a request, and notes the network connection when the server agrees to WebSocket.
 //
 // Parameters:
 //   - request: the request.
 //
 // Returns:
-//   - [*http.Response]: the answer of the server.
+//   - [*http.Response]: the answer of the server. It has no Location field with an invalid URL.
 //   - error: the reason why there is no answer, or nil.
 func (u *upgrade) RoundTrip(request *http.Request) (*http.Response, error) {
 	response, err := u.send(request)
 	if err != nil {
 		return nil, err
+	}
+
+	_, err = response.Location()
+	if err != nil {
+		// The error of the HTTP client would quote the URL. Without the field, it returns the redirect as the answer.
+		response.Header.Del("Location")
 	}
 
 	if response.StatusCode == http.StatusSwitchingProtocols {

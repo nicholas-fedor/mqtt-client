@@ -6,6 +6,7 @@
 package websocket
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
@@ -327,4 +328,47 @@ func TestSendKeepsTheRequest(t *testing.T) {
 	_, err := (&upgrade{transport: transport}).send(request) //nolint:bodyclose // There is no answer.
 	require.ErrorIs(t, err, errStub)
 	assert.Equal(t, http.Header{"Proxy-Authorization": {"Basic secret"}}, request.Header)
+}
+
+// TestDialerRetryFails proves that the error of a dial stays as it is when the transport dials because an idle
+// connection got a wrong answer.
+func TestDialerRetryFails(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		conn, far := net.Pipe()
+		defer func() { _ = far.Close() }()
+
+		conns := make(chan net.Conn, 1)
+		conns <- conn
+
+		transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			select {
+			case conn := <-conns:
+				return conn, nil
+			default:
+				return nil, errStub
+			}
+		}}
+
+		go func() {
+			_, _ = http.ReadRequest(bufio.NewReader(far))
+			_, _ = io.WriteString(far, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+		}()
+
+		_, err := reach(t.Context(), "ws", transport)
+		require.ErrorContains(t, err, "404")
+
+		// The server reads nothing of the second request, so the transport sends that again.
+		result := start(func() error {
+			_, failure := reach(t.Context(), "ws", transport)
+
+			return failure
+		})
+
+		synctest.Wait()
+
+		_, err = io.WriteString(far, "no HTTP\r\n")
+		require.NoError(t, err)
+		require.ErrorIs(t, <-result, errStub)
+	})
 }

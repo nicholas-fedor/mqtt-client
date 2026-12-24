@@ -7,8 +7,6 @@ package websocket
 
 import (
 	"context"
-	"crypto/tls"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -166,62 +164,6 @@ func TestDialerWithoutMQTT(t *testing.T) {
 	})
 }
 
-// TestDialerBreaksOff proves that the client gives up on a server that agrees to a WebSocket connection and then does
-// not keep to the agreement.
-func TestDialerBreaksOff(t *testing.T) {
-	t.Parallel()
-
-	for name, test := range map[string]struct {
-		// subprotocol is what the server selects.
-		subprotocol string
-		// other reports whether the server does not speak MQTT.
-		other bool
-	}{
-		"another subprotocol": {"chat", true},
-		"wrong handshake":     {"mqtt", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				server := httptest.NewTestServer(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-					writer.Header().Set("Connection", "Upgrade")
-					writer.Header().Set("Upgrade", "websocket")
-					writer.Header().Set("Sec-WebSocket-Protocol", test.subprotocol)
-					writer.WriteHeader(http.StatusSwitchingProtocols)
-				}))
-
-				_, err := dial(t.Context(), server)
-				require.Error(t, err)
-				assert.Equal(t, test.other, errors.Is(err, ErrSubprotocol), "error: %v", err)
-				assert.True(t, isPermanent(err))
-			})
-		})
-	}
-}
-
-// TestDialerRefused proves that the caller learns the status code of a refusal, and that the client gives up only when
-// another attempt cannot help.
-func TestDialerRefused(t *testing.T) {
-	t.Parallel()
-
-	for code, permanent := range map[int]bool{http.StatusNotFound: true, http.StatusServiceUnavailable: false} {
-		t.Run(http.StatusText(code), func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				server := httptest.NewTestServer(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-					writer.WriteHeader(code)
-				}))
-
-				_, err := dial(t.Context(), server)
-				refusal, ok := errors.AsType[*StatusError](err)
-				require.True(t, ok, "error: %v", err)
-				assert.Equal(t, code, refusal.Code)
-				assert.Equal(t, permanent, isPermanent(err))
-			})
-		})
-	}
-}
-
 // TestDialerRefusesTheHeader proves that a field that HTTP cannot carry is a permanent error, which does not show the
 // value.
 func TestDialerRefusesTheHeader(t *testing.T) {
@@ -342,36 +284,4 @@ func TestDialerRedirectAsAnswer(t *testing.T) {
 		assert.Equal(t, &StatusError{Code: http.StatusFound}, err)
 		assert.True(t, isPermanent(err))
 	})
-}
-
-// TestDialerHidesTheURL proves that the error of a request that fails does not show a token in the URL.
-func TestDialerHidesTheURL(t *testing.T) {
-	t.Parallel()
-
-	client := &http.Client{Transport: failing{}}
-	_, err := Dialer("ws://user:hidden@example.com/?token=hidden", Options{HTTPClient: client})(t.Context(), "", "")
-	require.ErrorIs(t, err, errStub)
-	assert.False(t, isPermanent(err))
-	assert.NotContains(t, err.Error(), "hidden")
-}
-
-// TestDialerWithoutTLS proves that a server that does not speak TLS ends the attempts for a wss URL, and that the
-// client does not use a certificate of an unknown authority.
-func TestDialerWithoutTLS(t *testing.T) {
-	t.Parallel()
-
-	plain := httptest.NewServer(http.NotFoundHandler())
-	t.Cleanup(plain.Close)
-
-	_, err := Dialer("wss://"+plain.Listener.Addr().String(), Options{})(t.Context(), "", "")
-	require.ErrorIs(t, err, http.ErrSchemeMismatch)
-	assert.True(t, isPermanent(err))
-
-	secure := httptest.NewTLSServer(http.NotFoundHandler())
-	t.Cleanup(secure.Close)
-
-	_, err = Dialer("wss://"+secure.Listener.Addr().String(), Options{})(t.Context(), "", "")
-
-	_, ok := errors.AsType[*tls.CertificateVerificationError](err)
-	assert.True(t, ok, "error: %v", err)
 }

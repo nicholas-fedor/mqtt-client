@@ -81,8 +81,12 @@ func (u *upgrade) bind(request *http.Request, part role) *http.Request {
 //   - error: the reason why there is no answer, or nil.
 func (u *upgrade) send(request *http.Request) (*http.Response, error) {
 	settings, ok := u.transport.(*http.Transport)
-	if !ok || settings.Proxy == nil {
+	if !ok {
 		return u.transport.RoundTrip(request) //nolint:wrapcheck // The HTTP client describes it.
+	}
+
+	if settings.Proxy == nil {
+		return exchange(settings, request)
 	}
 
 	// The function can choose another proxy each time, so nothing else calls it for this request.
@@ -114,11 +118,11 @@ func (u *upgrade) send(request *http.Request) (*http.Response, error) {
 	replacement := shared.take(part)
 	release := sync.OnceFunc(func() { shared.release(part) })
 
-	response, err := replacement.RoundTrip(request.WithContext(context.WithValue(ctx, choiceKey{}, way)))
+	response, err := exchange(replacement, request.WithContext(context.WithValue(ctx, choiceKey{}, way)))
 	if err != nil {
 		release()
 
-		return nil, err //nolint:wrapcheck // The HTTP client describes it.
+		return nil, err
 	}
 
 	if response.StatusCode == http.StatusSwitchingProtocols {

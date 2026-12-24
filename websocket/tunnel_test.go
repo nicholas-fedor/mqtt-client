@@ -370,6 +370,7 @@ func TestDialerTunnelBroken(t *testing.T) {
 			}
 		}, io.ErrClosedPipe},
 		"no answer":   {hangUp, func(*http.Transport) {}, io.ErrUnexpectedEOF},
+		"no HTTP":     {say(t, "HTTP/1.1 200 OK\r\nX-Echo hidden\r\n\r\n"), func(*http.Transport) {}, errAnswer},
 		"long answer": {ramble, func(*http.Transport) {}, io.ErrUnexpectedEOF},
 		"own limit": {agree, func(transport *http.Transport) {
 			transport.MaxResponseHeaderBytes = int64(len("HTTP/1.1 200 OK\r\n"))

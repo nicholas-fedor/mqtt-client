@@ -26,7 +26,8 @@ type Options struct {
 	//
 	// The module opens the tunnel through an HTTP proxy when the transport is an [*http.Transport]. Any other one uses
 	// the proxy in its own way. Many proxies then do not pass on the request for a ws URL, and a proxy that refuses the
-	// request for a wss URL causes no [*StatusError].
+	// request for a wss URL causes no [*StatusError]. The errors of such a transport stay as they are. They can quote
+	// the answer of a server, which can hold a token of the URL.
 	//
 	// When the transport has a Proxy function, its MaxConnsPerHost limit counts the requests of the module apart from
 	// all others, even without a proxy. An application that needs one limit for both has to keep it itself.
