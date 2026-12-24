@@ -171,14 +171,9 @@ func refusal(failure error) error {
 //   - [*http.Response]: the answer of the server.
 //   - error: the reason why there is no answer, or nil.
 func (u *upgrade) RoundTrip(request *http.Request) (*http.Response, error) {
-	transport, request, err := route(u.transport, request)
+	response, err := send(u.transport, request)
 	if err != nil {
 		return nil, err
-	}
-
-	response, err := transport.RoundTrip(request)
-	if err != nil {
-		return nil, err //nolint:wrapcheck // The HTTP client describes it.
 	}
 
 	if response.StatusCode == http.StatusSwitchingProtocols {
