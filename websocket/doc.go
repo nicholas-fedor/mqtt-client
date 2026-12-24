@@ -17,7 +17,7 @@
 // second time inside the WebSocket connection.
 //
 // An HTTP proxy opens a tunnel to the broker for both schemes, and it has to allow that for the port of the broker.
-// [Options.HTTPClient] says what the scheme ws needs for it.
+// [Options.HTTPClient] says what the tunnel needs.
 //
 // # Changing Tokens
 //

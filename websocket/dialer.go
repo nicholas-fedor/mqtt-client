@@ -17,13 +17,19 @@ import (
 // The zero value works. In a browser it is the only one that does.
 type Options struct {
 	// Header holds fields for the HTTP request, such as a token. A Host field takes the place of the host in the URL.
-	// When a tunnel through a proxy carries a ws connection, only the proxy gets a Proxy-Authorization field.
+	//
+	// A Proxy-Authorization field has one receiver. That is the proxy of the first request when the module opens a
+	// tunnel through it, and the server otherwise. After a redirect, a request to another receiver goes without it.
 	Header http.Header
 	// HTTPClient makes the request. Its transport holds the settings for TLS and proxies. The default is
 	// [http.DefaultClient], which uses the proxy of the environment.
 	//
-	// The tunnel through an HTTP proxy for a ws URL needs an [*http.Transport]. The proxy gets an ordinary request from
-	// any other transport, and many proxies do not pass that on.
+	// The module opens the tunnel through an HTTP proxy when the transport is an [*http.Transport]. Any other one uses
+	// the proxy in its own way. Many proxies then do not pass on the request for a ws URL, and a proxy that refuses the
+	// request for a wss URL causes no [*StatusError].
+	//
+	// When the transport has a Proxy function, its MaxConnsPerHost limit counts the requests of the module apart from
+	// all others, even without a proxy. An application that needs one limit for both has to keep it itself.
 	//
 	// When its CheckRedirect function refuses a redirect, the error is permanent. A [net.Error] or the error of a
 	// context that has ended is no refusal. An error with a method Permanent() bool decides itself.

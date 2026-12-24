@@ -11,8 +11,8 @@ import (
 
 // StatusError reports a server that answers the request for a WebSocket connection with something else.
 //
-// It also reports a proxy that refuses the tunnel for a ws URL. A browser hides the answer, so a program never gets
-// this error there.
+// It also reports a proxy that refuses a tunnel of the module. A browser hides the answer, so a program never gets this
+// error there.
 type StatusError struct {
 	// Code is the HTTP status code.
 	Code int
