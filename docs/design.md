@@ -21,6 +21,7 @@ This document explains how the client is built and why.
   - [Noticing a Dead Connection](#noticing-a-dead-connection)
   - [Ending a Connection](#ending-a-connection)
   - [Authenticating](#authenticating)
+  - [Connecting Through a Proxy](#connecting-through-a-proxy)
   - [Connecting Over WebSocket](#connecting-over-websocket)
 - [Sessions](#sessions)
   - [Decisions Without Goroutines](#decisions-without-goroutines)
@@ -169,6 +170,10 @@ When the broker breaks the protocol, 5.0 lets the client say so in the DISCONNEC
 The application supplies the method of an enhanced authentication, and the client carries the data. An exchange never overlaps another one, so a method can keep state without a lock.
 
 A broker that accepts the client without naming the method has skipped the authentication. The client refuses that connection, because a method such as SCRAM also proves the identity of the broker.
+
+### Connecting Through a Proxy
+
+The client connects directly and reads no proxy variables. The standard library uses a proxy only for HTTP requests, so the client would need a dependency or a SOCKS5 client of its own. A dial function covers it instead, and the application decides where the settings of the proxy come from.
 
 ### Connecting Over WebSocket
 
