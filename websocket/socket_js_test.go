@@ -40,6 +40,7 @@ const class = `return class extends EventTarget {
 }`
 
 // browser puts the WebSocket for the tests in the place of the real one, and returns the objects that the client makes.
+//
 // The tests do not run in parallel, because they share it.
 func browser(t *testing.T) <-chan *remote {
 	t.Helper()
@@ -97,7 +98,9 @@ func attempt(ctx context.Context, address string) <-chan error {
 	})
 }
 
-// closed returns the status codes with which the client closed the connection. It waits for the first one.
+// closed returns the status codes with which the client closed the connection.
+//
+// The call waits for the first one.
 func (r *remote) closed(t *testing.T) []int {
 	t.Helper()
 	require.Eventually(t, func() bool { return r.object.Get("closed").Length() > 0 }, time.Second, time.Millisecond)
@@ -207,8 +210,9 @@ func TestOpenWithoutWebSocket(t *testing.T) {
 	assert.True(t, isPermanent(err))
 }
 
-// TestOpenRefused proves that what a browser cannot do is a permanent error. A setting that it does not take is one of
-// them, because the application would miss a token.
+// TestOpenRefused proves that what a browser cannot do is a permanent error.
+//
+// A setting that the browser does not take is one of them, because the application would miss a token.
 func TestOpenRefused(t *testing.T) {
 	browser(t)
 
@@ -352,7 +356,9 @@ func TestDrainBeforeClose(t *testing.T) {
 }
 
 // TestDrainEnds proves that the end of the connection ends a write that waits, and that the write returns how much the
-// browser has taken. The client can still read the last message, which can hold the reason for the end.
+// browser has taken.
+//
+// The client can still read the last message, which can hold the reason for the end.
 func TestDrainEnds(t *testing.T) {
 	server, conn := dial(t)
 	server.object.Set("bufferedAmount", 16<<10+1)
@@ -387,7 +393,9 @@ func TestDrainEnds(t *testing.T) {
 }
 
 // TestReceiveLimit proves that the connection ends when more than 16 MiB of several messages wait for the client, which
-// still gets everything before the message that is too much. A message of any size can wait on its own.
+// still gets everything before the message that is too much.
+//
+// A message of any size can wait on its own.
 func TestReceiveLimit(t *testing.T) {
 	for name, sizes := range map[string][]int{"several": {1, 16<<20 - 1}, "one": {16<<20 + 1}} {
 		t.Run(name, func(t *testing.T) {

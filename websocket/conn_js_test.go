@@ -77,8 +77,9 @@ func TestReadText(t *testing.T) {
 	require.ErrorIs(t, err, errText)
 }
 
-// TestSetDeadline proves that a deadline ends a read and a write, and not the connection. It can still be set for the
-// reads that follow the end of the connection.
+// TestSetDeadline proves that a deadline ends a read and a write, and not the connection.
+//
+// A deadline can still be set for the reads that follow the end of the connection.
 func TestSetDeadline(t *testing.T) {
 	server, conn := dial(t)
 	buffer := make([]byte, 1)

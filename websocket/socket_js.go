@@ -47,7 +47,7 @@ const (
 	// backlogTime is the time between two looks at the bytes that wait. The browser has no event for them, and it makes
 	// the time longer for a page in the background.
 	backlogTime = 10 * time.Millisecond
-	// maxUnread is how many bytes of several messages wait for the client to read them.
+	// maxUnread is how many bytes of several messages wait for the pipe. Those that it is handing over do not count.
 	maxUnread = 16 << 20
 )
 
@@ -158,7 +158,9 @@ func open(ctx context.Context, address string, _ Options) (net.Conn, error) {
 	return &conn{Conn: reads, writes: writes, socket: socket, closed: atomic.Bool{}}, nil
 }
 
-// close closes the connection. The browser still sends what it has taken.
+// close closes the connection.
+//
+// The browser still sends what it has taken.
 func (s *socket) close() {
 	s.object.Call("close", statusNormal)
 }
@@ -225,7 +227,9 @@ func (s *socket) fill(pipe net.Conn) {
 	}
 }
 
-// finish notes the end of the connection. The browser calls nothing after it.
+// finish notes the end of the connection.
+//
+// The browser calls nothing after it.
 //
 // Parameters:
 //   - event: the CloseEvent.
@@ -258,8 +262,10 @@ func (s *socket) listen(kind string, call func(event js.Value)) {
 	s.object.Call("addEventListener", kind, listener)
 }
 
-// receive takes a message. Text ends the connection, and so does a client that leaves too many messages unread. The
-// browser cannot hold back the server.
+// receive takes a message.
+//
+// Text ends the connection, and so does a client that leaves too many messages unread. The browser cannot hold back the
+// server.
 //
 // Parameters:
 //   - event: the MessageEvent.

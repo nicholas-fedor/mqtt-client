@@ -13,7 +13,9 @@ import (
 	"github.com/nicholas-fedor/mqtt-client"
 )
 
-// TestBrowser runs the scenarios that need no more than a browser has. TestBrokers starts it for each broker.
+// TestBrowser runs the scenarios that need no more than a browser has.
+//
+// TestBrokers starts it for each broker.
 func TestBrowser(t *testing.T) {
 	t.Parallel()
 

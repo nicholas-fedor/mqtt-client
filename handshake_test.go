@@ -18,7 +18,9 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// deafConn is a connection whose other side no longer reads. The client can still read what it sent before.
+// deafConn is a connection whose other side no longer reads.
+//
+// The client can still read what it sent before.
 type deafConn struct {
 	net.Conn
 }
@@ -178,7 +180,8 @@ func TestConnectLost(t *testing.T) {
 	})
 }
 
-// TestConnectRefusedEarly proves that the client reads the answer of a broker that has not read the whole CONNECT packet.
+// TestConnectRefusedEarly proves that the client reads the answer of a broker that has read only a part of the packet.
+//
 // Without a refusal, the error is that of the write. A broker that stays silent holds it up for a second.
 func TestConnectRefusedEarly(t *testing.T) {
 	t.Parallel()

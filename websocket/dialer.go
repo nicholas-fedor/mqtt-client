@@ -12,7 +12,9 @@ import (
 	"net/url"
 )
 
-// Options holds the settings of the connections. The zero value works. In a browser it is the only one that does.
+// Options holds the settings of the connections.
+//
+// The zero value works. In a browser it is the only one that does.
 type Options struct {
 	// Header holds fields for the HTTP request, such as a token. A Host field takes the place of the host in the URL.
 	Header http.Header

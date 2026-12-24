@@ -9,8 +9,9 @@ import (
 	"strconv"
 )
 
-// StatusError reports a server that answers the request for a WebSocket connection with something else. A browser hides
-// the answer, so there is no such error in one.
+// StatusError reports a server that answers the request for a WebSocket connection with something else.
+//
+// A browser hides the answer, so a program never gets this error there.
 type StatusError struct {
 	// Code is the HTTP status code.
 	Code int

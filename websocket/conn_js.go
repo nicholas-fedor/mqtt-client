@@ -12,8 +12,10 @@ import (
 	"time"
 )
 
-// conn is a WebSocket connection of the browser. The browser hands over whole messages at any time, so a pipe turns
-// them into a stream. That one is the embedded connection.
+// conn is a WebSocket connection of the browser.
+//
+// The browser hands over whole messages at any time, so a pipe turns them into a stream. That pipe is
+// the embedded connection.
 type conn struct {
 	net.Conn
 
@@ -81,8 +83,9 @@ func (c *conn) SetWriteDeadline(deadline time.Time) error {
 	return c.explain(c.writes.SetWriteDeadline(deadline))
 }
 
-// Write sends the bytes in binary messages of up to 16 KiB. It waits while the browser still has more than 16 KiB to
-// send, or up to 256 KiB on a fast connection.
+// Write sends the bytes in binary messages of up to 16 KiB.
+//
+// It waits while the browser still has more than 16 KiB to send, or up to 256 KiB on a fast connection.
 //
 // Parameters:
 //   - packets: the bytes.

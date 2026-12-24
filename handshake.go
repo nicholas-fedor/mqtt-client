@@ -231,8 +231,10 @@ func (h *handshake) run(ctx context.Context, request []byte) error {
 	return nil
 }
 
-// unsent describes an error of a write. The broker can refuse the client before it has read the whole packet, and its
-// answer then says more than the error. It takes up to a second to arrive.
+// unsent describes an error of a write.
+//
+// The broker can refuse the client before it has read the whole packet, and its answer then says more than the error.
+// The client waits up to a second for it.
 //
 // Parameters:
 //   - ctx: the context whose end closes the connection.
