@@ -260,7 +260,7 @@ func (c *Client) current() (*transport, error) {
 	case c.transport == nil:
 		return nil, ErrConnectionLost
 	default:
-		return nil, context.Cause(c.transport.life)
+		return nil, c.transport.reason()
 	}
 }
 
@@ -269,7 +269,7 @@ func (c *Client) current() (*transport, error) {
 // Returns:
 //   - bool: true when there is one. It is false once the connection has begun to end.
 func (c *Client) isOpen() bool {
-	return c.transport != nil && c.transport.life.Err() == nil
+	return c.transport != nil && c.transport.open.Err() == nil
 }
 
 // lose notes the end of a connection.

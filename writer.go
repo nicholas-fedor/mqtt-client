@@ -86,7 +86,8 @@ func (t *transport) write() {
 	}
 }
 
-// wrote notes the end of a write.
+// wrote notes the end of a write. After an error the client sends nothing more, and the reader has a second to get to
+// the reason of the broker.
 //
 // Parameters:
 //   - failure: the error of the write, or nil.
@@ -96,7 +97,11 @@ func (t *transport) wrote(failure error) {
 
 	t.keepAlive.wrote(t.stream.now())
 
-	t.failure = failure
+	if failure != nil {
+		t.failure = failure
+		t.shut(lost(failure))
+		t.closeAfter(drainTime)
+	}
 }
 
 // spare returns the memory of a batch that is written, for the next one.

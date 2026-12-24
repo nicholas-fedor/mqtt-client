@@ -4,6 +4,7 @@
 package mqtt
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -22,6 +23,9 @@ type transport struct {
 	// life ends when the end of the connection is decided. Its cause is the reason, which is [ErrClosed]
 	// when the application asked for the end.
 	life context.Context //nolint:containedctx // It stands for the connection, not for a call.
+	// open ends when the client can send nothing more. That is before the end of life when a write fails. Its cause is
+	// the reason.
+	open context.Context //nolint:containedctx // It stands for the connection, not for a call.
 	// stream reads the packets of the broker.
 	stream *stream
 	// session holds what the client and the broker exchange.
@@ -30,8 +34,10 @@ type transport struct {
 	consumer *consumer
 	// terms holds what the session has to know about the connection.
 	terms session.Terms
-	// finish ends life.
+	// finish ends life, and open with it.
 	finish context.CancelCauseFunc
+	// shut ends open.
+	shut context.CancelCauseFunc
 	// alarm goes off when the keep alive needs attention, and in the end to close the connection.
 	alarm *time.Timer
 	// challenges takes the AUTH packets of the broker during a re-authentication. It is nil otherwise.
@@ -50,7 +56,7 @@ type transport struct {
 	keepAlive keepAlive
 	// closeAt is when the alarm closes the connection. It is 0 as long as the keep alive decides that.
 	closeAt time.Duration
-	// mu guards challenges, failure, outgoing, farewell, keepAlive and closeAt, and the end of life.
+	// mu guards challenges, failure, outgoing, farewell, keepAlive and closeAt, and the end of life and open.
 	mu sync.Mutex
 }
 
@@ -69,9 +75,10 @@ const drainTime = time.Second
 func (c *Client) newTransport(opened *handshake) *transport {
 	stream := opened.stream
 	life, finish := context.WithCancelCause(context.Background())
+	open, shut := context.WithCancelCause(life)
 	transport := &transport{
-		life: life, stream: stream, session: c.session, consumer: c.consumer,
-		terms: opened.info.terms(opened.connect, c.config), finish: finish, alarm: nil,
+		life: life, open: open, stream: stream, session: c.session, consumer: c.consumer,
+		terms: opened.info.terms(opened.connect, c.config), finish: finish, shut: shut, alarm: nil,
 		challenges: nil, drained: make(chan struct{}), failure: nil, outgoing: nil, farewell: nil, info: opened.info,
 		keepAlive: newKeepAlive(stream.written, opened.info.KeepAlive, c.config.PingTimeout), closeAt: 0,
 		mu: sync.Mutex{},
@@ -91,17 +98,15 @@ func (c *Client) newTransport(opened *handshake) *transport {
 // check keeps the connection alive, or closes it when its time is over. The alarm calls it.
 func (t *transport) check() {
 	if !t.checkAlive() {
-		t.fail(t.origin(errSilent))
-
-		// The connection can have ended before, for a reason that let it stay open until now.
 		_ = t.stream.conn.Close()
 	}
 }
 
-// checkAlive sends a PINGREQ packet when it is time to, and sets the alarm again.
+// checkAlive sends a PINGREQ packet when it is time to, and sets the alarm again. It decides how the connection ends
+// when the time is over.
 //
 // Returns:
-//   - bool: false when the connection has to be closed.
+//   - bool: false when the caller has to close the connection.
 func (t *transport) checkAlive() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -120,6 +125,9 @@ func (t *transport) checkAlive() bool {
 	}
 
 	if wait == 0 {
+		// The end can be decided already, for a reason that let the connection stay open until now.
+		t.decide(cmp.Or(context.Cause(t.open), lost(errSilent)), nil)
+
 		return false
 	}
 
@@ -137,7 +145,28 @@ func (t *transport) closeAfter(wait time.Duration) {
 	t.alarm.Reset(wait)
 }
 
-// end decides how the connection ends. Only the first call has a say in that.
+// decide decides how the connection ends. Only the first call has a say in that. The caller holds mu.
+//
+// Parameters:
+//   - reason: why the connection ends.
+//   - farewell: the bytes of the DISCONNECT packet. Without any the caller closes the connection.
+//
+// Returns:
+//   - bool: true for the first call.
+func (t *transport) decide(reason error, farewell []byte) bool {
+	if t.life.Err() != nil {
+		return false
+	}
+
+	t.farewell = farewell
+	t.finish(reason)
+	t.closeAfter(t.keepAlive.patience(t.stream.now()))
+	notify(t.session.wake)
+
+	return true
+}
+
+// end ends the connection, unless its end is decided already.
 //
 // Parameters:
 //   - reason: why the connection ends.
@@ -145,18 +174,11 @@ func (t *transport) closeAfter(wait time.Duration) {
 //     closed at once.
 //
 // Returns:
-//   - bool: true for the first call.
+//   - bool: false when the end was decided before.
 func (t *transport) end(reason error, farewell []byte) bool {
 	t.mu.Lock()
 
-	first, writable := t.life.Err() == nil, t.failure == nil
-	if first {
-		t.farewell = farewell
-		t.finish(reason)
-		t.closeAfter(t.keepAlive.patience(t.stream.now()))
-		notify(t.session.wake)
-	}
-
+	first, writable := t.decide(reason, farewell), t.failure == nil
 	t.mu.Unlock()
 
 	if first && (len(farewell) == 0 || !writable) {
@@ -171,7 +193,7 @@ func (t *transport) end(reason error, farewell []byte) bool {
 // Parameters:
 //   - failure: the error.
 func (t *transport) fail(failure error) {
-	t.end(fmt.Errorf("%w: %w", ErrConnectionLost, failure), t.stream.lastWords(failure))
+	t.end(lost(failure), t.stream.lastWords(failure))
 }
 
 // handle acts on a packet of the broker.
@@ -184,7 +206,12 @@ func (t *transport) fail(failure error) {
 func (t *transport) handle(received packet.Packet) error {
 	switch received := received.(type) {
 	case *packet.Publish:
-		return t.consumer.receive(received)
+		// The client could not acknowledge it anymore, so a broker that resumes the session would send it again.
+		if t.open.Err() == nil {
+			return t.consumer.receive(received)
+		}
+
+		return nil
 	case *packet.PingResp:
 		// Its arrival has told the stream all there is to know.
 		return nil
@@ -275,6 +302,18 @@ func (t *transport) read() {
 	_, _ = io.Copy(io.Discard, t.stream.conn) //nolint:errcheck // The connection has ended either way.
 }
 
+// reason returns why the client can send nothing more.
+//
+// Returns:
+//   - error: the reason for the end of the connection, the failed write as long as that is not decided, or nil.
+func (t *transport) reason() error {
+	if t.life.Err() != nil {
+		return context.Cause(t.life)
+	}
+
+	return context.Cause(t.open)
+}
+
 // run carries the session until the connection has ended.
 //
 // Returns:
@@ -299,4 +338,15 @@ func (t *transport) run() error {
 	t.session.end(reason)
 
 	return reason
+}
+
+// lost describes the error that ends a connection.
+//
+// Parameters:
+//   - failure: the error.
+//
+// Returns:
+//   - error: an [ErrConnectionLost] that wraps the error.
+func lost(failure error) error {
+	return fmt.Errorf("%w: %w", ErrConnectionLost, failure)
 }

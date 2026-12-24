@@ -15,11 +15,10 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// deafened returns a client whose writes fail once it is connected, and its broker.
-func deafened(t *testing.T, config Config) (*Client, *wire.Broker) {
+// deafen makes every later write of a connected client fail.
+func deafen(t *testing.T, client *Client) {
 	t.Helper()
 
-	client, broker := opened(t, config, accepted)
 	transport, err := client.current()
 	require.NoError(t, err)
 
@@ -30,8 +29,15 @@ func deafened(t *testing.T, config Config) (*Client, *wire.Broker) {
 	defer transport.mu.Unlock()
 
 	transport.stream.conn = &deafConn{Conn: transport.stream.conn}
+}
 
-	return client, broker
+// breakWrite makes a connected client write a packet, which fails.
+func breakWrite(t *testing.T, client *Client) {
+	t.Helper()
+
+	deafen(t, client)
+	require.NoError(t, client.transport.send(new(packet.PingReq)))
+	synctest.Wait()
 }
 
 // TestTransportWriteFails proves that the client still reads the reason of the broker when a write fails.
@@ -73,9 +79,8 @@ func TestTransportWriteFails(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				client, broker := deafened(t, Config{})
-				require.NoError(t, client.transport.send(new(packet.PingReq)))
-				synctest.Wait()
+				client, broker := opened(t, Config{}, accepted)
+				breakWrite(t, client)
 
 				begin := time.Now()
 
@@ -97,7 +102,9 @@ func TestTransportWriteFails(t *testing.T) {
 func TestTransportPingFails(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		client, _ := deafened(t, Config{KeepAlive: time.Minute, PingTimeout: drainTime / 2})
+		client, _ := opened(t, Config{KeepAlive: time.Minute, PingTimeout: drainTime / 2}, accepted)
+		deafen(t, client)
+
 		begin := time.Now()
 
 		<-client.Done()
@@ -111,19 +118,15 @@ func TestTransportPingFails(t *testing.T) {
 func TestTransportDisconnectFails(t *testing.T) {
 	t.Parallel()
 
-	// tests tells for each write that fails whether it comes before the call of Disconnect.
-	tests := map[string]bool{"earlier write": true, "DISCONNECT packet": false}
+	// tests holds what makes each write fail. The first one fails before the call of Disconnect.
+	tests := map[string]func(t *testing.T, client *Client){"earlier write": breakWrite, "DISCONNECT packet": deafen}
 
-	for name, earlier := range tests {
+	for name, spoil := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				client, broker := deafened(t, Config{})
-
-				if earlier {
-					require.NoError(t, client.transport.send(new(packet.PingReq)))
-					synctest.Wait()
-				}
+				client, broker := opened(t, Config{}, accepted)
+				spoil(t, client)
 
 				begin := time.Now()
 
@@ -133,6 +136,57 @@ func TestTransportDisconnectFails(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestTransportWriteFailsWithAMessage proves that the handler gets no message after a failed write, since the client
+// could not acknowledge it. What the broker confirms still counts.
+func TestTransportWriteFailsWithAMessage(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		handler, topics := handling(t, 0)
+		client, broker := opened(t, Config{Handler: handler}, accepted)
+		message, err := client.PublishAsync(t.Context(), Message{Topic: "sent", QoS: AtLeastOnce})
+		require.NoError(t, err)
+		broker.Expect(published(0x32, "sent", 1, ""))
+		breakWrite(t, client)
+
+		broker.Send(
+			published(0x30, "a", 0, ""), published(0x32, "b", 1, ""), published(0x34, "c", 2, ""),
+			wire.Packet(0x40, wire.U16(1)), disconnect(0x8E),
+		)
+		broker.Close()
+		<-client.Done()
+		assertReason(t, packet.SessionTakenOver, client.Err())
+		assert.Empty(t, topics())
+		assert.Zero(t, client.Dropped())
+
+		_, err = message.Wait(t.Context())
+		require.NoError(t, err)
+	})
+}
+
+// TestTransportWriteFailsForCalls proves that the client has no open connection after a failed write, while it still
+// waits for the reason of the broker.
+func TestTransportWriteFailsForCalls(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		authenticator := new(stubAuthenticator)
+		client, broker := opened(t, Config{Authenticator: authenticator}, authenticated())
+		breakWrite(t, client)
+
+		authenticator.calls = nil
+
+		_, connected := client.Connection()
+		assert.False(t, connected)
+		require.EqualError(t, client.Reauthenticate(t.Context()), "connection lost: stub")
+		assert.Empty(t, authenticator.calls)
+		require.EqualError(t, client.transport.send(new(packet.PingReq)), "connection lost: stub")
+
+		result := start(func() error { return client.Connect(t.Context()) })
+
+		broker.Send(disconnect(0x8E))
+		assertReason(t, packet.SessionTakenOver, <-result)
+	})
 }
 
 // TestSpare proves that a large packet does not hold its memory while the connection is idle.

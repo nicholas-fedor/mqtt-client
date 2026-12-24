@@ -7,6 +7,7 @@ import (
 	"io"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -125,17 +126,19 @@ func TestTransportSendRefusesABadPacket(t *testing.T) {
 }
 
 // TestTransportEndedInProgress proves what a call sees between the end of a connection and the moment
-// when the client has noticed it.
+// when the client has noticed it. A write that failed before is not the reason.
 func TestTransportEndedInProgress(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		client, _ := opened(t, Config{}, accepted)
 		transport := client.transport
+		transport.wrote(errSilent)
 		transport.fail(errStub)
 
 		_, err := client.current()
 		require.ErrorIs(t, err, errStub)
-		require.ErrorIs(t, transport.send(new(packet.PingReq)), errStub)
+		require.NotErrorIs(t, err, errSilent)
+		require.EqualError(t, transport.send(new(packet.PingReq)), "connection lost: stub")
 	})
 }
 
@@ -152,6 +155,71 @@ func TestTransportLateAlarm(t *testing.T) {
 		broker.Expect(normalEnd)
 		broker.Close()
 		require.NoError(t, <-result)
+	})
+}
+
+// TestTransportAlarmOrWrite proves that the first one counts when the time of the broker is over and a write fails at
+// the same moment. After a failed write the client still gets to the reason of the broker.
+func TestTransportAlarmOrWrite(t *testing.T) {
+	t.Parallel()
+
+	alarm := func(transport *transport) { transport.checkAlive() }
+	write := func(transport *transport) { transport.wrote(errStub) }
+
+	// tests holds the order of the two, and the error of the client.
+	tests := map[string]struct {
+		// text is the error of the client.
+		text string
+		// steps holds what happens before the reason of the broker arrives.
+		steps []func(transport *transport)
+	}{
+		"alarm first": {
+			"client is closed: connection lost: broker does not react", []func(transport *transport){alarm, write},
+		},
+		"write first": {
+			"client is closed: connection lost: broker ended the connection: Session taken over (0x8E)",
+			[]func(transport *transport){write, alarm},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				client, broker := opened(t, Config{}, accepted)
+				transport := client.transport
+
+				time.Sleep(time.Second)
+				synctest.Wait()
+
+				transport.mu.Lock()
+				transport.keepAlive.pinged, transport.keepAlive.timeout = transport.stream.now(), 0
+				transport.mu.Unlock()
+
+				for _, step := range test.steps {
+					step(transport)
+				}
+
+				broker.Send(disconnect(0x8E))
+				<-client.Done()
+				require.EqualError(t, client.Err(), test.text)
+			})
+		})
+	}
+}
+
+// TestTransportWaitsForTheBroker proves that the client waits no more than a second for a broker that does not close the
+// connection after the DISCONNECT packet.
+func TestTransportWaitsForTheBroker(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		client, broker := opened(t, Config{}, accepted)
+		begin := time.Now()
+		result := start(func() error { return client.Disconnect(t.Context()) })
+
+		broker.Expect(normalEnd)
+		require.NoError(t, <-result)
+		assert.Equal(t, drainTime, time.Since(begin))
 	})
 }
 
