@@ -274,6 +274,13 @@ A client without a handler cannot subscribe, since the messages would go nowhere
 
 `Connect` tries again after an error of the network, a broker that does not answer, and a refusal that says that the broker is too busy. Nothing has to change for the next attempt to succeed. A wrong password, a certificate that does not check out or a server that does not speak MQTT needs someone to act, so the call returns at once.
 
+A port that does not fit the TLS setting is a common mistake, so the error names it. A broker that answers a plain CONNECT packet with a TLS alert proves the mistake, and the call returns at once. Many brokers close the connection without a byte instead. A broker that is starting up does the same, so the client tries again, and the error only says that the broker may expect TLS or may not. It leaves the hint out in two cases:
+
+- The broker has answered the client before, in MQTT or with a finished TLS handshake.
+- A dial function returned something other than a TCP connection, which can have TLS of its own.
+
+Only CONNACK and AUTH packets can answer a CONNECT packet. When the first byte belongs to neither, the server does not speak MQTT, and the client reads no further. A mail server's greeting, for example, looks like the start of a long PUBLISH packet, and the client would wait for the rest of it.
+
 A dial function can know more about an error than the client. Its error can therefore say whether another attempt is of any use, and the client believes it. Over WebSocket, a wrong path gives status 404 and ends the attempts.
 
 After the first connection the client tries again after every error. The broker has accepted it before, so a refusal can be the fault of a broker that is starting up. Each failed attempt goes to `OnError`.

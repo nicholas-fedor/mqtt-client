@@ -32,8 +32,12 @@ type handshake struct {
 	ended bool
 }
 
-// errNoAnswer reports a broker that accepts the network connection and then stays silent.
-var errNoAnswer = errors.New("broker did not answer the CONNECT packet")
+var (
+	// errNoAnswer reports a broker that accepts the network connection and then stays silent.
+	errNoAnswer = errors.New("broker did not answer the CONNECT packet")
+	// errNeedsTLS reports a broker that answers a connection without TLS with a TLS alert.
+	errNeedsTLS = fmt.Errorf("broker expects TLS: %w: TLS alert", packet.ErrMalformed)
+)
 
 // accept checks the CONNACK packet.
 //
@@ -175,19 +179,25 @@ func (h *handshake) leave() {
 //   - err: the error.
 //
 // Returns:
-//   - error: the description.
+//   - error: the description. The next attempt can succeed, unless the server broke the protocol.
 func (h *handshake) lost(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return &networkError{err: errNoAnswer}
+	switch {
+	case h.stream.first == tlsAlert:
+		// The error at hand takes the alert for a CONNECT packet.
+		return errNeedsTLS
+	case h.stream.isForeign():
+		return fmt.Errorf("server does not speak MQTT: %w", err)
+	case ctx.Err() != nil:
+		return &networkError{err: errNoAnswer, endedUnanswered: false}
+	default:
 	}
 
 	described := fmt.Errorf("waiting for the CONNACK packet: %w", err)
 	if packet.CodeOf(err) != packet.UnspecifiedError {
-		// The broker does not speak the protocol.
 		return described
 	}
 
-	return &networkError{err: described}
+	return &networkError{err: described, endedUnanswered: h.stream.first == ""}
 }
 
 // run opens the connection. After an error it closes the network connection.
@@ -207,7 +217,7 @@ func (h *handshake) run(ctx context.Context, request []byte) error {
 
 	answer, err := h.converse(ctx, request)
 	if !stop() && err == nil {
-		err = &networkError{err: errNoAnswer}
+		err = &networkError{err: errNoAnswer, endedUnanswered: false}
 	}
 
 	if err != nil {

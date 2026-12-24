@@ -5,6 +5,7 @@ package mqtt
 
 import (
 	"context"
+	"errors"
 	"net"
 	"testing"
 	"testing/synctest"
@@ -119,7 +120,8 @@ func TestConnectBadAnswer(t *testing.T) {
 	}
 }
 
-// TestConnectLost proves that the end of the connection before the answer is an error of its own.
+// TestConnectLost proves that the end of the connection before the answer is an error of its own. The error gives no hint
+// about TLS, because the connections of a dial function can have TLS of their own.
 func TestConnectLost(t *testing.T) {
 	t.Parallel()
 
@@ -140,7 +142,11 @@ func TestConnectLost(t *testing.T) {
 
 				err := <-result
 				require.Error(t, err)
-				assert.NotErrorIs(t, err, errNoAnswer)
+				require.NotErrorIs(t, err, errNoAnswer)
+
+				ended, ok := errors.AsType[*networkError](err)
+				require.True(t, ok)
+				assert.Equal(t, sent == nil, ended.endedUnanswered)
 			})
 		})
 	}
@@ -151,8 +157,23 @@ func TestConnectLost(t *testing.T) {
 			_, network, result := connecting(t, Config{})
 
 			network.Accept().Close()
-			require.ErrorContains(t, <-result, "CONNACK")
+			require.EqualError(t, <-result, "waiting for the CONNACK packet: io: read/write on closed pipe")
 		})
+	})
+}
+
+// TestConnectTLSAlertInParts proves that the client recognizes a TLS alert whose bytes do not arrive together.
+func TestConnectTLSAlertInParts(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		_, network, result := connecting(t, Config{})
+
+		broker := network.Accept()
+		broker.Receive()
+		broker.Send([]byte("\x15"))
+		time.Sleep(time.Second)
+		broker.Send([]byte("\x03\x03\x00\x02\x02\x0a"))
+		require.ErrorIs(t, <-result, errNeedsTLS)
 	})
 }
 

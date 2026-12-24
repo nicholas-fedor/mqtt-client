@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 
 	"github.com/nicholas-fedor/mqtt-client/packet"
@@ -28,6 +29,8 @@ type opener struct {
 	failures int
 	// version is the version of the last connection, or 0.
 	version Version
+	// portFits reports that the broker has answered in MQTT or finished a TLS handshake, so the TLS setting is right.
+	portFits bool
 }
 
 // errUnknownSession reports a session at the broker that the client knows nothing about.
@@ -45,7 +48,7 @@ var errUnknownSession = errors.New("broker resumed a session that the client doe
 func newOpener(config *Config, session *sharedSession, report func(failure error)) *opener {
 	opener := &opener{
 		config: config, exchanger: nil, session: session, report: report, clientID: config.ClientID, failures: 0,
-		version: 0,
+		version: 0, portFits: false,
 	}
 
 	if config.Authenticator != nil {
@@ -136,7 +139,7 @@ func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*handshake
 
 	conn, err := o.config.dial(ctx)
 	if err != nil {
-		return nil, err
+		return nil, o.suspect("broker may not expect TLS", err)
 	}
 
 	opening := &handshake{
@@ -145,6 +148,10 @@ func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*handshake
 	}
 
 	err = opening.run(ctx, request)
+
+	// A finished TLS handshake is an answer too. A TLS alert or another protocol does not prove the setting right.
+	o.portFits = o.portFits || o.config.TLS != nil || opening.stream.first != "" && !opening.stream.isForeign()
+
 	if err == nil {
 		return opening, nil
 	}
@@ -153,6 +160,10 @@ func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*handshake
 	if opening.requested && !refused {
 		// The broker can have accepted the client and made a new session, which it resumes the next time.
 		o.session.doubt()
+	}
+
+	if _, bare := conn.(*net.TCPConn); bare {
+		err = o.suspect("broker may expect TLS", err)
 	}
 
 	return nil, err
@@ -181,8 +192,7 @@ func (o *opener) negotiate(ctx context.Context) (*handshake, error) {
 		}
 
 		if refusal != nil && errors.Is(err, ErrUnsupported) {
-			// The options leave only the version that the broker refused.
-			return nil, fmt.Errorf("%w, and the configuration is %w", refusal, err)
+			return nil, fmt.Errorf("%w, and the configuration needs MQTT 5.0: %w", refusal, err)
 		}
 
 		next, refused := errors.AsType[*ReasonError](err)
@@ -271,6 +281,24 @@ func (o *opener) shake(ctx context.Context, version Version, credentials Credent
 	return opened, nil
 }
 
+// suspect adds the likely mistake to the error of a connection that broke off before the broker sent a byte. It adds
+// none when the TLS setting has proved right.
+//
+// Parameters:
+//   - mistake: what can be wrong with the configuration.
+//   - err: the error.
+//
+// Returns:
+//   - error: the error, which starts with the mistake if it is likely.
+func (o *opener) suspect(mistake string, err error) error {
+	ended, ok := errors.AsType[*networkError](err)
+	if !ok || !ended.endedUnanswered || o.portFits {
+		return err
+	}
+
+	return fmt.Errorf("%s: %w", mistake, err)
+}
+
 // visitor returns an opener for a connection that has the broker discard the session. The connection has done that
 // as soon as it is open.
 //
@@ -284,6 +312,6 @@ func (o *opener) visitor() *opener {
 
 	return &opener{
 		config: &config, exchanger: o.exchanger, session: o.session, report: o.report, clientID: o.clientID,
-		failures: 0, version: o.version,
+		failures: 0, version: o.version, portFits: o.portFits,
 	}
 }

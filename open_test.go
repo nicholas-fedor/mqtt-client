@@ -5,6 +5,8 @@ package mqtt
 
 import (
 	"context"
+	"crypto/tls"
+	"io"
 	"net"
 	"os"
 	"testing"
@@ -101,18 +103,20 @@ func TestConnectRefusedTwice(t *testing.T) {
 	})
 }
 
-// TestConnectNeedsV5 proves that the client reports an option that 3.1.1 does not have, together with
-// the refusal of 5.0, and does not connect without the option.
+// TestConnectNeedsV5 proves that the client reports a login that 3.1.1 does not have, together with the refusal of 5.0,
+// and does not connect without the login.
 func TestConnectNeedsV5(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		_, network, result := connecting(t, Config{UserProperties: []UserProperty{{Key: "k", Value: "v"}}})
+		_, network, result := connecting(t, Config{Password: Secret("token")})
 
 		broker := network.Accept()
 		broker.Receive()
 		broker.Send(refusedV5)
 
 		err := <-result
+		require.EqualError(t, err, "broker refused the connection: Unsupported Protocol Version (0x84), and the "+
+			"configuration needs MQTT 5.0: writing CONNECT: not supported by MQTT 3.1.1: a password without a user name")
 		require.ErrorIs(t, err, ErrUnsupported)
 		assertReason(t, packet.UnsupportedProtocolVersion, err)
 	})
@@ -158,6 +162,26 @@ func TestConnectTimeout(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestConnectTimeoutOfTLS proves that a broker that stays silent in the TLS handshake cannot hold up the client either. The
+// error gives no hint then, because the client has ended the connection.
+func TestConnectTimeoutOfTLS(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		dial := func(context.Context, string, string) (net.Conn, error) {
+			client, broker := net.Pipe()
+
+			go func() { _, _ = io.Copy(io.Discard, broker) }()
+
+			return client, nil
+		}
+		client, err := New(Config{Dial: dial, TLS: &tls.Config{ServerName: "example.com"}, Retry: NoRetry})
+		require.NoError(t, err)
+
+		require.EqualError(t, client.Connect(t.Context()),
+			"no connection after 30s: i/o timeout: TLS handshake: context deadline exceeded")
+	})
 }
 
 // TestConnectDialError proves that the error of the dial function reaches the caller.
@@ -305,33 +329,194 @@ func (c *cancelingAuthenticator) Finish(context.Context, []byte) error {
 	return nil
 }
 
+// hangUp closes the end of a server without an answer. It takes what the client sends, because closing would turn into a
+// reset otherwise.
+func hangUp(conn *net.TCPConn) {
+	_ = conn.CloseWrite()
+	_, _ = io.Copy(io.Discard, conn)
+}
+
+// serveTCP returns the address of a server that acts on one connection after the other, and closes each one afterwards.
+func serveTCP(t *testing.T, acts ...func(conn *net.TCPConn)) string {
+	t.Helper()
+
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	done := make(chan struct{})
+
+	t.Cleanup(func() {
+		assert.NoError(t, listener.Close())
+		<-done
+	})
+
+	go func() {
+		defer close(done)
+
+		for _, act := range acts {
+			accepted, failure := listener.Accept()
+			if !assert.NoError(t, failure) {
+				return
+			}
+
+			conn, ok := accepted.(*net.TCPConn)
+			if assert.True(t, ok) {
+				act(conn)
+			}
+
+			_ = accepted.Close()
+		}
+	}()
+
+	return listener.Addr().String()
+}
+
 // TestConnectOverTCP proves that the client connects over TCP without a dial function [MQTT-4.2.0-1] in 5.0
 // and [MQTT-7.1.2-1] in 3.1.1.
 func TestConnectOverTCP(t *testing.T) {
 	t.Parallel()
 
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	t.Cleanup(func() { assert.NoError(t, listener.Close()) })
-
-	go func() {
-		conn, failure := listener.Accept()
-		if !assert.NoError(t, failure) {
-			return
-		}
-
+	address := serveTCP(t, func(conn *net.TCPConn) {
 		broker := wire.NewBroker(t, conn)
 		assert.Equal(t, connect(60, "c"), broker.Receive())
 		broker.Send(accepted)
 		assert.Equal(t, normalEnd, broker.Receive())
-		broker.Close()
-	}()
+	})
 
-	client, err := New(Config{Address: listener.Addr().String(), ClientID: "c"})
+	client, err := New(Config{Address: address, ClientID: "c"})
 	require.NoError(t, err)
 	require.NoError(t, client.Connect(t.Context()))
 	require.NoError(t, client.Disconnect(t.Context()))
+}
+
+// TestConnectToTheWrongPort proves that the error names the likely mistake when the connection ends without an answer. A
+// broker that restarts does the same, so the client can try again.
+func TestConnectToTheWrongPort(t *testing.T) {
+	t.Parallel()
+
+	reset := func(conn *net.TCPConn) {
+		_, _ = conn.Read(make([]byte, 1<<12))
+		assert.NoError(t, conn.SetLinger(0))
+	}
+
+	tests := []struct {
+		wrapped error
+		tls     *tls.Config
+		act     func(conn *net.TCPConn)
+		name    string
+		// want is the pattern of the whole text. The operating system describes a reset in words of its own.
+		want string
+	}{
+		{
+			errHungUp, nil, hangUp, "closed without TLS",
+			"broker may expect TLS: waiting for the CONNACK packet: broker closed the connection",
+		},
+		{
+			nil, nil, reset, "reset without TLS",
+			"broker may expect TLS: waiting for the CONNACK packet: reading a packet: read tcp .+",
+		},
+		{
+			io.EOF, new(tls.Config), hangUp, "closed with TLS",
+			"broker may not expect TLS: TLS handshake: broker closed the connection: EOF",
+		},
+		{nil, new(tls.Config), reset, "reset with TLS", "broker may not expect TLS: TLS handshake: read tcp .+"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			client, err := New(Config{Address: serveTCP(t, test.act), TLS: test.tls, Retry: NoRetry})
+			require.NoError(t, err)
+
+			err = client.Connect(t.Context())
+			require.Error(t, err)
+			assert.Regexp(t, "^"+test.want+"$", err.Error())
+			assert.True(t, isPassing(err))
+
+			if test.wrapped != nil {
+				require.ErrorIs(t, err, test.wrapped)
+			}
+		})
+	}
+}
+
+// TestConnectToAKnownPort proves that the client does not doubt its TLS setting once the broker has answered, even if it
+// has not accepted the client.
+func TestConnectToAKnownPort(t *testing.T) {
+	t.Parallel()
+
+	answer := func(packets ...[]byte) func(conn *net.TCPConn) {
+		return func(conn *net.TCPConn) {
+			broker := wire.NewBroker(t, conn)
+			broker.Receive()
+			broker.Send(packets...)
+		}
+	}
+
+	tests := []struct {
+		name, want string
+		first      []byte
+		config     Config
+	}{
+		{"refusal of 5.0", "", refusedV5, Config{}},
+		{"unknown session", "discarding an unknown session: ", resumed, Config{ClientID: "c", SessionExpiry: time.Hour}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			test.config.Address = serveTCP(t, answer(test.first), answer())
+			test.config.Retry = NoRetry
+
+			client, err := New(test.config)
+			require.NoError(t, err)
+			require.EqualError(t, client.Connect(t.Context()),
+				test.want+"waiting for the CONNACK packet: broker closed the connection")
+		})
+	}
+}
+
+// TestConnectToAKnownTLSPort proves that a finished TLS handshake counts as an answer too.
+func TestConnectToAKnownTLSPort(t *testing.T) {
+	t.Parallel()
+
+	secure := badCertificate(t)
+	address := serveTCP(t, func(conn *net.TCPConn) { secure(conn) }, hangUp)
+	client, err := New(Config{Address: address, TLS: &tls.Config{InsecureSkipVerify: true}, Retry: NoRetry})
+	require.NoError(t, err)
+
+	require.ErrorContains(t, client.Connect(t.Context()), "waiting for the CONNACK packet: ")
+	require.EqualError(t, client.Connect(t.Context()), "TLS handshake: broker closed the connection: EOF")
+}
+
+// TestConnectToAPortWithoutMQTT proves that only an answer in MQTT shows that the TLS setting is right. After any other
+// answer, the error still names the likely mistake when the next connection ends without one.
+func TestConnectToAPortWithoutMQTT(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct{ name, answer, want string }{
+		{"TLS alert", "\x15\x03\x03\x00\x02\x02\x0a", "broker expects TLS: "},
+		{"HTTP", "HTTP/1.1 400 Bad Request", "server does not speak MQTT: "},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			answer := func(conn *net.TCPConn) {
+				_, _ = conn.Write([]byte(test.answer))
+				hangUp(conn)
+			}
+			client, err := New(Config{Address: serveTCP(t, answer, hangUp), Retry: NoRetry})
+			require.NoError(t, err)
+
+			require.ErrorContains(t, client.Connect(t.Context()), test.want)
+			require.EqualError(t, client.Connect(t.Context()),
+				"broker may expect TLS: waiting for the CONNACK packet: broker closed the connection")
+		})
+	}
 }
 
 // TestConnectDiscardsAnUnknownSession proves that the client does not go on with a session that it knows nothing

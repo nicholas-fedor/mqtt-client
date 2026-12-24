@@ -30,9 +30,9 @@ func TestStreamArrival(t *testing.T) {
 			broker := network.Accept()
 
 			time.Sleep(time.Second)
-			broker.Send(pingResp[:1])
+			broker.Send(accepted[:1])
 			time.Sleep(time.Second)
-			broker.Send(pingResp[1:])
+			broker.Send(accepted[1:])
 			time.Sleep(time.Second)
 			broker.Close()
 		}()
@@ -45,7 +45,7 @@ func TestStreamArrival(t *testing.T) {
 
 		received, err := stream.next()
 		require.NoError(t, err)
-		assert.Equal(t, packet.TypePingResp, received.Type())
+		assert.Equal(t, packet.TypeConnAck, received.Type())
 		assert.Equal(t, 2*time.Second, stream.lastArrival())
 
 		_, err = stream.next()
