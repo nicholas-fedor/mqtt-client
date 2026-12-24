@@ -25,6 +25,8 @@ type permanentError interface {
 type networkError struct {
 	// err is the error.
 	err error
+	// endedUnanswered reports that the connection broke off before the broker sent a byte.
+	endedUnanswered bool
 }
 
 const (

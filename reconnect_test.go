@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"sync"
@@ -150,19 +151,38 @@ func TestConnectGivesUp(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		want   error
-		name   string
-		answer []byte
-		config Config
+		want       error
+		name, text string
+		answer     []byte
+		config     Config
 	}{
-		{packet.ErrMalformed, "not a broker", []byte("HTTP/1.1 400 Bad Request"), Config{}},
-		{nil, "refusal", refusedWith(0x86), Config{}},
 		{
-			errStub, "credentials", nil,
+			packet.ErrMalformed, "HTTP", "server does not speak MQTT: malformed packet: reserved flags are set in PUBACK",
+			[]byte("HTTP/1.1 400 Bad Request"),
+			Config{},
+		},
+		{
+			packet.ErrMalformed, "a single byte", "server does not speak MQTT: malformed packet: reserved flags are set in PUBACK",
+			[]byte("H"),
+			Config{},
+		},
+		{
+			io.ErrUnexpectedEOF, "greeting like the start of a packet",
+			"server does not speak MQTT: reading PUBLISH: unexpected EOF", []byte("220 a"),
+			Config{},
+		},
+		{
+			packet.ErrMalformed, "TLS alert", "broker expects TLS: malformed packet: TLS alert",
+			[]byte("\x15\x03\x03\x00\x02\x02\x0a"),
+			Config{},
+		},
+		{nil, "refusal", "broker refused the connection: Bad User Name or Password (0x86)", refusedWith(0x86), Config{}},
+		{
+			errStub, "credentials", "credentials: stub", nil,
 			Config{Credentials: func(context.Context) (Credentials, error) { return Credentials{}, errStub }},
 		},
 		{
-			errStub, "authenticator", nil,
+			errStub, "authenticator", "authentication: stub", nil,
 			Config{Authenticator: &stubAuthenticator{err: map[string]error{"start": errStub}}},
 		},
 	}
@@ -171,6 +191,7 @@ func TestConnectGivesUp(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
+				begin := time.Now()
 				events := new(record)
 				_, network, result := connecting(t, events.watching(test.config))
 
@@ -181,7 +202,8 @@ func TestConnectGivesUp(t *testing.T) {
 				}
 
 				err := <-result
-				require.Error(t, err)
+				require.EqualError(t, err, test.text)
+				assert.LessOrEqual(t, time.Since(begin), time.Second, "a broker that does not read takes up a second")
 
 				if test.want != nil {
 					require.ErrorIs(t, err, test.want)

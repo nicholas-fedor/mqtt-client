@@ -30,7 +30,9 @@ func (c *Config) dial(ctx context.Context) (net.Conn, error) {
 
 	conn, err := open(ctx, "tcp", c.Address)
 	if err != nil {
-		return nil, &networkError{err: fmt.Errorf("opening the connection: %w", errtext.Wrap(err))}
+		err = fmt.Errorf("opening the connection: %w", errtext.Wrap(err))
+
+		return nil, &networkError{err: err, endedUnanswered: false}
 	}
 
 	if c.TLS == nil {
@@ -43,9 +45,17 @@ func (c *Config) dial(ctx context.Context) (net.Conn, error) {
 	if err != nil {
 		_ = conn.Close()
 
-		err = fmt.Errorf("TLS handshake: %w", errtext.Wrap(err))
+		err = errtext.Wrap(err)
+		if errors.Is(err, io.EOF) {
+			err = fmt.Errorf("%w: %w", errHungUp, err)
+		}
+
+		err = fmt.Errorf("TLS handshake: %w", err)
 		if isBroken(err) {
-			err = &networkError{err: err}
+			// The first message of the broker settles the version of TLS.
+			unanswered := secured.ConnectionState().Version == 0
+
+			err = &networkError{err: err, endedUnanswered: unanswered && ctx.Err() == nil}
 		}
 
 		return nil, err
@@ -60,12 +70,14 @@ func (c *Config) dial(ctx context.Context) (net.Conn, error) {
 //   - failure: the error of the handshake.
 //
 // Returns:
-//   - bool: true when it did. It is false when the client does not accept the broker.
+//   - bool: true when it did. It is false when the client does not accept the broker, or the broker sent an alert.
 func isBroken(failure error) bool {
 	_, network := errors.AsType[net.Error](failure)
 
-	return network || errors.Is(failure, io.EOF) || errors.Is(failure, io.ErrUnexpectedEOF) ||
+	broken := network || errors.Is(failure, io.EOF) || errors.Is(failure, io.ErrUnexpectedEOF) ||
 		errors.Is(failure, io.ErrClosedPipe)
+
+	return broken && !isMismatch(failure)
 }
 
 // isMismatch reports whether TLS failed because the broker and the client do not fit. A dial function can return such

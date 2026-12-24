@@ -22,6 +22,8 @@ type stream struct {
 	reader *packet.Reader
 	// start is the time that the others count from.
 	start time.Time
+	// first holds up to two of the first bytes that arrived. It is empty until then.
+	first string
 	// arrival is when the last bytes arrived.
 	arrival atomic.Int64
 	// written is when the last packet of the handshake was written.
@@ -29,6 +31,17 @@ type stream struct {
 	// version is the version of the connection.
 	version Version
 }
+
+// How the first packet of the other side starts.
+const (
+	// connAckStart is the first byte of a CONNACK packet.
+	connAckStart = byte(packet.TypeConnAck) << 4
+	// authStart is the first byte of an AUTH packet.
+	authStart = byte(packet.TypeAuth) << 4
+	// tlsAlert is how a TLS alert starts in every version of TLS. The bytes are its type and the first half of the
+	// version.
+	tlsAlert = "\x15\x03"
+)
 
 // errHungUp reports the end of the connection without a DISCONNECT packet.
 var errHungUp = errors.New("broker closed the connection")
@@ -43,7 +56,9 @@ var errHungUp = errors.New("broker closed the connection")
 // Returns:
 //   - *stream: the stream.
 func newStream(conn net.Conn, version Version, limit uint32) *stream {
-	stream := &stream{conn: conn, reader: nil, start: time.Now(), arrival: atomic.Int64{}, written: 0, version: version}
+	stream := &stream{
+		conn: conn, reader: nil, start: time.Now(), first: "", arrival: atomic.Int64{}, written: 0, version: version,
+	}
 
 	stream.reader = packet.NewReader(stream, version, limit)
 
@@ -57,11 +72,29 @@ func newStream(conn net.Conn, version Version, limit uint32) *stream {
 //
 // Returns:
 //   - int: the number of bytes.
-//   - error: the error of the connection, or nil.
+//   - error: the error of the connection, or nil. It is [io.EOF] too after a first byte that is not MQTT.
 func (s *stream) Read(data []byte) (int, error) {
+	if s.isForeign() {
+		// The first bytes can look like the start of a long packet, whose end never comes.
+		return 0, io.EOF
+	}
+
 	count, err := s.conn.Read(data)
+	if err == nil && s.first == "" && string(data[:count]) == tlsAlert[:1] {
+		// Only the second byte tells a TLS alert from another protocol.
+		var more int
+
+		more, err = s.conn.Read(data[count:])
+
+		count += more
+	}
+
 	if count > 0 {
 		s.arrival.Store(int64(s.now()))
+
+		if s.first == "" {
+			s.first = string(data[:min(count, len(tlsAlert))])
+		}
 	}
 
 	if err == nil || errors.Is(err, io.EOF) {
@@ -69,6 +102,15 @@ func (s *stream) Read(data []byte) (int, error) {
 	}
 
 	return count, errtext.Wrap(err)
+}
+
+// isForeign reports whether the other side does not speak MQTT. Only a CONNACK packet or an AUTH packet can answer the
+// CONNECT packet of the client.
+//
+// Returns:
+//   - bool: true when the first byte belongs to neither. It is false until a byte has arrived.
+func (s *stream) isForeign() bool {
+	return s.first != "" && s.first[0] != connAckStart && s.first[0] != authStart
 }
 
 // lastArrival returns when the last bytes arrived.

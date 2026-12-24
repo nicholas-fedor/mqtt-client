@@ -143,7 +143,8 @@ func handshakeTLS(t *testing.T, config *tls.Config, act func(broker net.Conn)) e
 	return err
 }
 
-// TestDialTLSFailures proves that only a TLS handshake that the network cuts short can succeed later.
+// TestDialTLSFailures proves that only a TLS handshake that the network cuts short can succeed later, and that the error
+// reports when it ended before the broker sent anything.
 func TestDialTLSFailures(t *testing.T) {
 	t.Parallel()
 
@@ -159,15 +160,25 @@ func TestDialTLSFailures(t *testing.T) {
 		}
 	}
 	refuse := func(tls.ConnectionState) error { return errStub }
+	cut := func(tls.ConnectionState) error { return io.ErrUnexpectedEOF }
 
 	tests := []struct {
-		config  *tls.Config
-		act     func(broker net.Conn)
-		name    string
-		passing bool
+		config              *tls.Config
+		act                 func(broker net.Conn)
+		name                string
+		passing, unanswered bool
 	}{
 		{
-			name: "hang up", passing: true, config: &tls.Config{ServerName: "example.com"},
+			name: "cut short after the certificate", passing: true,
+			config: &tls.Config{InsecureSkipVerify: true, VerifyConnection: cut}, act: serve(new(tls.Config)),
+		},
+		{
+			name: "alert as the first answer", passing: false,
+			config: &tls.Config{InsecureSkipVerify: true, MaxVersion: tls.VersionTLS12},
+			act:    serve(&tls.Config{MinVersion: tls.VersionTLS13}),
+		},
+		{
+			name: "hang up", passing: true, unanswered: true, config: &tls.Config{ServerName: "example.com"},
 			act: func(broker net.Conn) {
 				_, _ = broker.Read(make([]byte, 1<<10))
 				_ = broker.Close()
@@ -200,6 +211,9 @@ func TestDialTLSFailures(t *testing.T) {
 
 			err := handshakeTLS(t, test.config, test.act)
 			assert.Equal(t, test.passing, isPassing(err), "error: %v", err)
+
+			ended, _ := errors.AsType[*networkError](err)
+			assert.Equal(t, test.unanswered, ended != nil && ended.endedUnanswered, "error: %v", err)
 		})
 	}
 }
