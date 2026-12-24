@@ -79,7 +79,7 @@ func (c *Connect) decode(in *decoder) {
 	c.Version = Version(in.byte("protocol version"))
 
 	if name != protocolName || !c.Version.supported() {
-		in.fail(fmt.Errorf("%w: %q %s", ErrVersion, name, c.Version))
+		in.fail(fmt.Errorf("%w: %.20q %s", ErrVersion, name, c.Version))
 	}
 
 	in.version = c.Version

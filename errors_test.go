@@ -24,20 +24,22 @@ func TestReasonErrorText(t *testing.T) {
 			ReasonError{Packet: packet.TypeConnAck, Code: packet.Banned},
 		},
 		{
-			"broker ended the connection: Server moved (0x9D): bye, use other",
-			ReasonError{Packet: packet.TypeDisconnect, Code: packet.ServerMoved, Reason: "bye", ServerReference: "other"},
+			`broker ended the connection: Server moved (0x9D): "bye\nnow", use "other\x1b"`,
+			ReasonError{
+				Packet: packet.TypeDisconnect, Code: packet.ServerMoved, Reason: "bye\nnow", ServerReference: "other\x1b",
+			},
 		},
 		{
-			"broker refused the subscription to a/#: Not authorized (0x87)",
+			`broker refused the subscription to "a/#": Not authorized (0x87)`,
 			ReasonError{Packet: packet.TypeSubAck, Code: packet.NotAuthorized, Subject: "a/#"},
 		},
 		{
-			"broker refused to end the subscription to a/#: Not authorized (0x87)",
+			`broker refused to end the subscription to "a/#": Not authorized (0x87)`,
 			ReasonError{Packet: packet.TypeUnsubAck, Code: packet.NotAuthorized, Subject: "a/#"},
 		},
 		{
-			"broker refused the message for a: Quota exceeded (0x97): later",
-			ReasonError{Packet: packet.TypePubRec, Code: packet.QuotaExceeded, Subject: "a", Reason: "later"},
+			`broker refused the message for "a\nb": Quota exceeded (0x97): "later"`,
+			ReasonError{Packet: packet.TypePubRec, Code: packet.QuotaExceeded, Subject: "a\nb", Reason: "later"},
 		},
 	}
 

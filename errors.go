@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -17,7 +18,8 @@ type ReasonError struct {
 	// Subject is the topic or the topic filter that was refused. It is empty when the refusal concerns
 	// the connection.
 	Subject string
-	// Reason is the explanation of the broker. It can be empty, and 3.1.1 has none.
+	// Reason is the explanation of the broker. It can be empty, and 3.1.1 has none. It can hold line breaks and
+	// control characters.
 	Reason string
 	// ServerReference names another server to use. It can be empty.
 	ServerReference string
@@ -64,7 +66,8 @@ var (
 // Error describes the refusal.
 //
 // Returns:
-//   - string: what was refused, the reason code and the explanation of the broker.
+//   - string: what was refused, the reason code and the explanation of the broker. It is on one line, with up to 500
+//     characters of each text in quotes.
 func (e *ReasonError) Error() string {
 	var text string
 
@@ -74,21 +77,21 @@ func (e *ReasonError) Error() string {
 	case packet.TypeDisconnect:
 		text = "broker ended the connection"
 	case packet.TypeSubAck:
-		text = "broker refused the subscription to " + e.Subject
+		text = "broker refused the subscription to " + errtext.Quote(e.Subject)
 	case packet.TypeUnsubAck:
-		text = "broker refused to end the subscription to " + e.Subject
+		text = "broker refused to end the subscription to " + errtext.Quote(e.Subject)
 	default:
-		text = "broker refused the message for " + e.Subject
+		text = "broker refused the message for " + errtext.Quote(e.Subject)
 	}
 
 	text += ": " + e.Code.String()
 
 	if e.Reason != "" {
-		text += ": " + e.Reason
+		text += ": " + errtext.Quote(e.Reason)
 	}
 
 	if e.ServerReference != "" {
-		text += ", use " + e.ServerReference
+		text += ", use " + errtext.Quote(e.ServerReference)
 	}
 
 	return text

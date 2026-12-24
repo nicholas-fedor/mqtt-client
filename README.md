@@ -115,7 +115,7 @@ The configuration names one handler for every message the client receives. A `Ro
 router := new(mqtt.Router)
 
 err := router.Handle("home/+/door", func(ctx context.Context, delivery *mqtt.Delivery) {
-    log.Printf("%s is %s", delivery.Topic, delivery.Payload)
+    log.Printf("%q is %q", delivery.Topic, delivery.Payload)
 })
 if err != nil {
     return err
@@ -178,13 +178,13 @@ Without a store, a program that starts again knows nothing about its earlier ses
 
 ### Handling Errors
 
-A refusal by the broker is a `*mqtt.ReasonError`. It has the reason code and the broker's own words.
+A refusal by the broker is a `*mqtt.ReasonError`. It has the reason code and the broker's own words. They can hold line breaks and control characters, so quote them in a log. The text of the error does that already.
 
 ```go
 _, err := client.Publish(ctx, message)
 
 if refusal, ok := errors.AsType[*mqtt.ReasonError](err); ok {
-    log.Printf("refused with %s: %s", refusal.Code, refusal.Reason)
+    log.Printf("refused with %s: %q", refusal.Code, refusal.Reason)
 }
 ```
 

@@ -22,7 +22,8 @@ type Publication struct {
 
 // Result is the answer of the broker to a request.
 type Result struct {
-	// Reason is the explanation of the broker. It can be empty, and 3.1.1 has none.
+	// Reason is the explanation of the broker. It can be empty, and 3.1.1 has none. It can hold line breaks and
+	// control characters.
 	Reason string
 	// UserProperties holds the user properties of the answer.
 	UserProperties []UserProperty

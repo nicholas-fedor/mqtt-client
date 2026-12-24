@@ -111,7 +111,7 @@ func TestRouterWithoutAMatch(t *testing.T) {
 		synctest.Wait()
 		assert.Equal(t, uint64(2), client.Dropped())
 		assert.NotEmpty(t, reports)
-		assert.Equal(t, "message dropped: message for b: no topic filter of the router matches", reports[0])
+		assert.Equal(t, `message dropped: message for "b": no topic filter of the router matches`, reports[0])
 	})
 }
 

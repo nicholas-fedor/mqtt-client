@@ -342,7 +342,7 @@ func (t *transport) write() {
 			continue
 		}
 
-		_, err := t.stream.conn.Write(batch)
+		err := t.stream.write(batch)
 		t.wrote(err)
 
 		if err != nil {

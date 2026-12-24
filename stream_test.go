@@ -4,7 +4,11 @@
 package mqtt
 
 import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
+	"net"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -49,6 +53,39 @@ func TestStreamArrival(t *testing.T) {
 		assert.Equal(t, 2*time.Second, stream.lastArrival())
 		assert.Equal(t, 3*time.Second, stream.now())
 	})
+}
+
+// TestStreamQuotesTheConnection proves that an error of the connection stays on one line when reading and when writing. A
+// dial function can leave the TLS handshake to the first use of the connection.
+func TestStreamQuotesTheConnection(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		use  func(stream *stream) error
+		name string
+	}{
+		{func(stream *stream) error { return stream.write(pingReq) }, "write"},
+		{func(stream *stream) error { _, err := stream.next(); return err }, "read"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			act := badCertificate(t)
+			client, broker := net.Pipe()
+
+			go act(broker)
+
+			conn := tls.Client(client, &tls.Config{ServerName: "example.com", RootCAs: x509.NewCertPool()})
+			err := test.use(newStream(conn, V5, 0))
+
+			require.ErrorContains(t, err, `certificate is valid for other\nlevel=INFO\x1b[2J, not example.com`)
+
+			_, ok := errors.AsType[x509.HostnameError](err)
+			assert.True(t, ok)
+		})
+	}
 }
 
 // TestStreamLastWords proves that the broker hears about its own mistakes and those of the

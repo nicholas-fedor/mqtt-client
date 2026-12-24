@@ -240,9 +240,9 @@ func (h *handshake) write(ctx context.Context, request []byte) error {
 		return net.ErrClosed
 	}
 
-	_, err = h.stream.conn.Write(request)
+	err = h.stream.write(request)
 	if err != nil {
-		return err //nolint:wrapcheck // The caller describes it.
+		return err
 	}
 
 	h.requested = true

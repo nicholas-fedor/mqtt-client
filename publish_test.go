@@ -152,7 +152,7 @@ func TestPublishRefusal(t *testing.T) {
 		broker.Send(wire.Packet(0x40, wire.U16(1), []byte{0x87}, wire.Properties(wire.Property(0x1F, wire.Data("no")))))
 
 		err := <-result
-		require.EqualError(t, err, "broker refused the message for t: Not authorized (0x87): no")
+		require.EqualError(t, err, `broker refused the message for "t": Not authorized (0x87): "no"`)
 		assertReason(t, packet.NotAuthorized, err)
 		require.NotErrorIs(t, err, ErrUnconfirmed)
 		assert.Zero(t, time.Since(begin))
@@ -282,12 +282,12 @@ func TestPublishUnconfirmed(t *testing.T) {
 	}{
 		{"delivered", "", wire.Packet(0x40, wire.U16(1))},
 		{
-			"refused", "broker refused the message for t: Quota exceeded (0x97)",
+			"refused", `broker refused the message for "t": Quota exceeded (0x97)`,
 			wire.Packet(0x40, wire.U16(1), []byte{0x97}, wire.Properties()),
 		},
 		{
 			"connection lost",
-			"message for t: message not confirmed: connection lost: broker ended the connection: Unspecified error (0x80)",
+			`message for "t": message not confirmed: connection lost: broker ended the connection: Unspecified error (0x80)`,
 			disconnect(0x80),
 		},
 	}

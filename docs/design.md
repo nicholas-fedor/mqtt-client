@@ -66,6 +66,8 @@ A program that asks for something the connection cannot do gets an error. That c
 
 A broker can claim any length and any limit. The client allocates for the bytes that arrive and for the messages that are there, never for what a field claims.
 
+A broker also chooses the words that explain a refusal and the names in its certificate. Other clients choose topics. All of these end up in the text of errors, which programs write to their logs. That text escapes line breaks and control characters, and it cuts what others wrote after 500 characters. Nobody can add a line to a log that way or control the terminal that shows it. The fields of an error keep the words as they came.
+
 ### No Call Waits on a Dead Connection
 
 Every call that waits ends in one of three ways:

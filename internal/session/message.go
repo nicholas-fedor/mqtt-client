@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -141,7 +142,9 @@ func (m *Message) failure(reason error) Outcome {
 		reason = fmt.Errorf("%w: %w", ErrUnconfirmed, reason)
 	}
 
-	return Outcome{Err: fmt.Errorf("message for %s: %w", m.publish.Topic, reason), Properties: nil, Code: 0}
+	return Outcome{
+		Err: fmt.Errorf("message for %s: %w", errtext.Quote(m.publish.Topic), reason), Properties: nil, Code: 0,
+	}
 }
 
 // finish makes the outcome known.

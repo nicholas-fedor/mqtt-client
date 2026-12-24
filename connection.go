@@ -19,7 +19,8 @@ import (
 type Connection struct {
 	// ClientID is the client identifier, which the broker may have chosen.
 	ClientID string
-	// Reason is a remark of the broker about the connection. It can be empty.
+	// Reason is a remark of the broker about the connection. It can be empty. It can hold line breaks and control
+	// characters.
 	Reason string
 	// ResponseInformation is a basis for response topics. It is empty unless the client asked for it.
 	ResponseInformation string

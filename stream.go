@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -63,7 +64,11 @@ func (s *stream) Read(data []byte) (int, error) {
 		s.arrival.Store(int64(s.now()))
 	}
 
-	return count, err //nolint:wrapcheck // The packet reader compares the error with io.EOF.
+	if err == nil || errors.Is(err, io.EOF) {
+		return count, err //nolint:wrapcheck // The packet reader compares the error with io.EOF.
+	}
+
+	return count, errtext.Wrap(err)
 }
 
 // lastArrival returns when the last bytes arrived.
@@ -119,6 +124,22 @@ func (s *stream) next() (packet.Packet, error) { //nolint:ireturn // Only the fi
 //   - [time.Duration]: the time since the start of the stream.
 func (s *stream) now() time.Duration {
 	return time.Since(s.start)
+}
+
+// write writes bytes to the connection.
+//
+// Parameters:
+//   - data: the bytes of whole packets.
+//
+// Returns:
+//   - error: the error of the connection, or nil.
+func (s *stream) write(data []byte) error {
+	_, err := s.conn.Write(data)
+	if err != nil {
+		return errtext.Wrap(err)
+	}
+
+	return nil
 }
 
 // farewell returns the DISCONNECT packet with a reason code.

@@ -71,7 +71,7 @@ func TestTransportDisconnectByTheBroker(t *testing.T) {
 		broker.Send(wire.Packet(0xE0, []byte{0x8E}, wire.Properties(wire.Property(0x1F, wire.Data("bye")))))
 		broker.ExpectClose()
 		<-client.Done()
-		require.EqualError(t, client.Err(), "client is closed: connection lost: broker ended the connection: Session taken over (0x8E): bye")
+		require.EqualError(t, client.Err(), `client is closed: connection lost: broker ended the connection: Session taken over (0x8E): "bye"`)
 		assertReason(t, packet.SessionTakenOver, client.Err())
 	})
 }

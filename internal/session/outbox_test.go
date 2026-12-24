@@ -226,7 +226,7 @@ func TestEnd(t *testing.T) {
 	rig.End(errStub)
 	assertFailed(t, first, errStub, ErrUnconfirmed)
 	assertFailed(t, second, errStub, ErrUnconfirmed)
-	require.EqualError(t, second.Outcome().Err, "message for b: message not confirmed: stub")
+	require.EqualError(t, second.Outcome().Err, `message for "b": message not confirmed: stub`)
 	assert.False(t, isDone(waiting.Done()))
 
 	rig.terms.Present = false
