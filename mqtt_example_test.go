@@ -24,7 +24,7 @@ func Example() { //nolint:testableexamples // It needs a broker.
 	router := new(mqtt.Router)
 
 	err := router.Handle("home/+/door", func(_ context.Context, delivery *mqtt.Delivery) {
-		log.Printf("%s is %s", delivery.Topic, delivery.Payload)
+		log.Printf("%q is %q", delivery.Topic, delivery.Payload)
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -133,7 +133,7 @@ func ExampleConfig_session() { //nolint:testableexamples // It needs a broker.
 		SessionExpiry: 24 * time.Hour,
 		Store:         store,
 		Handler: mqtt.HandlerFunc(func(_ context.Context, delivery *mqtt.Delivery) {
-			log.Printf("%s: %s", delivery.Topic, delivery.Payload)
+			log.Printf("%q: %q", delivery.Topic, delivery.Payload)
 		}),
 	})
 	if err != nil {
@@ -170,7 +170,7 @@ func ExampleDelivery_Ack() { //nolint:testableexamples // It needs a broker.
 	for range 4 {
 		go func() {
 			for delivery := range jobs {
-				log.Printf("working on %s", delivery.Payload)
+				log.Printf("working on %q", delivery.Payload)
 				delivery.Ack()
 			}
 		}()
@@ -190,9 +190,9 @@ func ExampleReasonError() {
 	})
 
 	if refusal, ok := errors.AsType[*mqtt.ReasonError](err); ok {
-		fmt.Println(refusal.Subject, refusal.Code, refusal.Reason)
+		fmt.Printf("%s: %s: %q\n", refusal.Subject, refusal.Code, refusal.Reason)
 	}
-	// Output: home/door Not authorized (0x87) read only
+	// Output: home/door: Not authorized (0x87): "read only"
 }
 
 // ExampleRouter passes messages to functions by their topics. The client calls Receive when the router is the handler

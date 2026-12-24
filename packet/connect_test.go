@@ -4,8 +4,12 @@
 package packet
 
 import (
+	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	wire "github.com/nicholas-fedor/mqtt-client/internal/mqtttest"
 )
@@ -110,6 +114,18 @@ func TestConnectRefusedOnRead(t *testing.T) {
 			wire.Packet(0x10, wire.Data("MQTT"), []byte{4, 2}, wire.U16(0), wire.Data("\xff")), 0,
 		},
 	})
+}
+
+// TestConnectQuotesTheProtocol proves that the error quotes the name of another protocol, up to 20 characters of it.
+func TestConnectQuotesTheProtocol(t *testing.T) {
+	t.Parallel()
+
+	name := "a\n" + strings.Repeat("b", 100)
+	request := wire.Packet(0x10, wire.Data(name), []byte{4, 2}, wire.U16(0), wire.Data("id"))
+
+	_, err := NewReader(bytes.NewReader(request), 0, 0).Read()
+	require.ErrorIs(t, err, ErrVersion)
+	assert.ErrorContains(t, err, `: "a\nbbbbbbbbbbbbbbbbbb" 3.1.1`)
 }
 
 // TestConnectRefusedOnWrite proves that a CONNECT packet that breaks a rule is not written.

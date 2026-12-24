@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -113,7 +114,7 @@ func (m *Message) properties() *packet.Properties {
 func (m *Message) publish(check func(outgoing packet.Packet) error) (*packet.Publish, error) {
 	err := m.check()
 	if err != nil {
-		return nil, fmt.Errorf("message for %s: %w", m.Topic, err)
+		return nil, fmt.Errorf("message for %s: %w", errtext.Quote(m.Topic), err)
 	}
 
 	publish := &packet.Publish{

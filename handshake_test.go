@@ -18,7 +18,7 @@ import (
 )
 
 // TestConnectRefusal proves that the reason code and the words of the broker reach the caller, and that
-// the client closes the connection [MQTT-4.13.2-1].
+// the client closes the connection [MQTT-4.13.2-1]. The error keeps the words as they are, and its text is on one line.
 func TestConnectRefusal(t *testing.T) {
 	t.Parallel()
 
@@ -31,13 +31,13 @@ func TestConnectRefusal(t *testing.T) {
 		{
 			name: "5.0", version: V5,
 			answer: wire.Packet(0x20, []byte{0, 0x9C}, wire.Properties(
-				wire.Property(0x1C, wire.Data("other:1883")), wire.Property(0x1F, wire.Data("full")), wire.Pair("k", "v"),
+				wire.Property(0x1C, wire.Data("other:1883")), wire.Property(0x1F, wire.Data("full\nnow")), wire.Pair("k", "v"),
 			)),
 			want: ReasonError{
-				Packet: packet.TypeConnAck, Code: packet.UseAnotherServer, Reason: "full", ServerReference: "other:1883",
+				Packet: packet.TypeConnAck, Code: packet.UseAnotherServer, Reason: "full\nnow", ServerReference: "other:1883",
 				UserProperties: []UserProperty{{Key: "k", Value: "v"}},
 			},
-			text: "broker refused the connection: Use another server (0x9C): full, use other:1883",
+			text: `broker refused the connection: Use another server (0x9C): "full\nnow", use "other:1883"`,
 		},
 		{
 			name: "3.1.1", version: V311,

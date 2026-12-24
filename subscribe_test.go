@@ -135,7 +135,7 @@ func TestClientSubscribeRefused(t *testing.T) {
 		broker.Send(wire.Packet(0x90, wire.U16(1), wire.Properties(wire.Property(0x1F, wire.Data("no"))), []byte{0, 0x87}))
 
 		err := <-failure
-		require.EqualError(t, err, "broker refused the subscription to b: Not authorized (0x87): no")
+		require.EqualError(t, err, `broker refused the subscription to "b": Not authorized (0x87): "no"`)
 		assertReason(t, packet.NotAuthorized, err)
 		assert.Equal(t, []Result{{Reason: "no"}, {Reason: "no", Code: packet.NotAuthorized}}, *results)
 	})
@@ -156,7 +156,7 @@ func TestClientUnsubscribe(t *testing.T) {
 			"5.0", wire.Packet(0xA2, wire.U16(1), wire.Properties(), wire.Data("a"), wire.Data("b")),
 			wire.Packet(0xB0, wire.U16(1), wire.Properties(), []byte{0x11, 0x87}),
 			[]Result{{Code: packet.NoSubscriptionExisted}, {Code: packet.NotAuthorized}},
-			"broker refused to end the subscription to b: Not authorized (0x87)", V5,
+			`broker refused to end the subscription to "b": Not authorized (0x87)`, V5,
 		},
 		{
 			"3.1.1", wire.Packet(0xA2, wire.U16(1), wire.Data("a"), wire.Data("b")), wire.Packet(0xB0, wire.U16(1)),

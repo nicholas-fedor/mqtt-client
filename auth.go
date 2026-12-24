@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -95,7 +96,7 @@ func (e *exchanger) answer(ctx context.Context, challenge *packet.Auth) (*packet
 
 	data, err := e.authenticator.Continue(ctx, challenge.Properties.AuthenticationData)
 	if err != nil {
-		return nil, e.failure(err)
+		return nil, e.failure(errtext.Wrap(err))
 	}
 
 	return e.packet(packet.ContinueAuthentication, data), nil
@@ -127,7 +128,7 @@ func (e *exchanger) begin(ctx context.Context) error {
 func (e *exchanger) check(properties *packet.Properties) error {
 	method := cmp.Or(properties, new(packet.Properties)).AuthenticationMethod
 	if method != e.authenticator.Method() {
-		return unexpectedf("authentication method %q", method)
+		return unexpectedf("authentication method %s", errtext.Quote(method))
 	}
 
 	return nil
@@ -160,7 +161,7 @@ func (e *exchanger) failure(err error) error {
 func (e *exchanger) finish(ctx context.Context, properties *packet.Properties) error {
 	err := e.authenticator.Finish(ctx, cmp.Or(properties, new(packet.Properties)).AuthenticationData)
 	if err != nil {
-		return e.failure(err)
+		return e.failure(errtext.Wrap(err))
 	}
 
 	return nil

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
 )
 
@@ -84,7 +85,7 @@ func (s *sharedSession) load(config *Config) (string, error) {
 
 	stored := s.session.ClientID()
 	if stored != "" && config.ClientID != "" && stored != config.ClientID {
-		return "", fmt.Errorf("%w: the store has the session of the client %q", ErrConfig, stored)
+		return "", fmt.Errorf("%w: the store has the session of the client %s", ErrConfig, errtext.Quote(stored))
 	}
 
 	return stored, nil

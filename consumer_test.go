@@ -183,7 +183,7 @@ func TestConsumeTooSlowly(t *testing.T) {
 		assert.Equal(t, uint64(2), client.Dropped())
 		require.Len(t, reports, 1)
 		require.ErrorIs(t, reports[0], ErrDropped)
-		require.EqualError(t, reports[0], "message dropped: message for c: queue is full")
+		require.EqualError(t, reports[0], `message dropped: message for "c": queue is full`)
 
 		broker.Expect(wire.Packet(0x40, wire.U16(1)))
 		assert.Equal(t, []string{"a", "b", "d"}, topics())
@@ -191,12 +191,12 @@ func TestConsumeTooSlowly(t *testing.T) {
 		send(published(0x30, "f", 0, ""), published(0x30, "g", 0, ""), published(0x30, "h", 0, ""))
 		assert.Equal(t, uint64(3), client.Dropped())
 		require.Len(t, reports, 2)
-		require.ErrorContains(t, reports[1], "message for h")
+		require.ErrorContains(t, reports[1], `message for "h"`)
 	})
 }
 
 // TestConsumeWithoutAHandler proves that a client that only publishes acknowledges the messages of an earlier
-// session, whether it makes use of them or not [MQTT-4.5.0-2].
+// session, whether it makes use of them or not [MQTT-4.5.0-2]. A line break in a topic does not get into the report.
 func TestConsumeWithoutAHandler(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -204,11 +204,11 @@ func TestConsumeWithoutAHandler(t *testing.T) {
 
 		client, broker := opened(t, Config{OnError: func(err error) { reports = append(reports, err.Error()) }}, accepted)
 
-		broker.Send(published(0x32, "a", 1, ""), published(0x34, "b", 2, ""), published(0x30, "c", 0, ""))
+		broker.Send(published(0x32, "a\nb", 1, ""), published(0x34, "b", 2, ""), published(0x30, "c", 0, ""))
 		broker.Expect(wire.Packet(0x40, wire.U16(1)), wire.Packet(0x50, wire.U16(2)))
 		synctest.Wait()
 		assert.Equal(t, uint64(3), client.Dropped())
-		assert.Equal(t, []string{"message dropped: message for a: no Handler"}, reports)
+		assert.Equal(t, []string{`message dropped: message for "a\nb": no Handler`}, reports)
 	})
 }
 
@@ -354,6 +354,6 @@ func TestConsumeAfterTheClientStops(t *testing.T) {
 		require.Len(t, reports, 1)
 		require.ErrorIs(t, reports[0], ErrDropped)
 		require.ErrorIs(t, reports[0], ErrConnectionLost)
-		require.ErrorContains(t, reports[0], "message for b")
+		require.ErrorContains(t, reports[0], `message for "b"`)
 	})
 }

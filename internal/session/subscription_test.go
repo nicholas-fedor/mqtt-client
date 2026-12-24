@@ -166,7 +166,7 @@ func TestRenewUnsupported(t *testing.T) {
 	assert.Empty(t, rig.next())
 	require.Len(t, rig.reports, 1)
 	require.ErrorIs(t, rig.reports[0], packet.ErrUnsupported)
-	require.ErrorContains(t, rig.reports[0], "subscription to a/+")
+	require.ErrorContains(t, rig.reports[0], `subscription to "a/+"`)
 	assert.Equal(t, []string{"client"}, keys(rig.records))
 }
 

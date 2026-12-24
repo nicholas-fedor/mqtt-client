@@ -5,13 +5,18 @@ package mqtt
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,6 +85,43 @@ func TestDialRefusesTheCertificate(t *testing.T) {
 	_, ok := errors.AsType[*tls.CertificateVerificationError](err)
 	assert.True(t, ok, "error: %v", err)
 	assert.False(t, isPassing(err))
+}
+
+// TestDialQuotesTheCertificate proves that the names in a certificate add no line to the text of the error, and that the
+// error of the standard library can still be found.
+func TestDialQuotesTheCertificate(t *testing.T) {
+	t.Parallel()
+
+	err := handshakeTLS(t, &tls.Config{ServerName: "example.com", RootCAs: x509.NewCertPool()}, badCertificate(t))
+
+	require.EqualError(t, err, "TLS handshake: tls: failed to verify certificate: x509: certificate is valid for "+
+		`other\nlevel=INFO\x1b[2J, not example.com`)
+
+	_, ok := errors.AsType[x509.HostnameError](err)
+	assert.True(t, ok)
+	assert.False(t, isPassing(err))
+}
+
+// badCertificate returns the end of the broker of a TLS handshake. The name in its certificate has a line break and
+// control characters.
+func badCertificate(t *testing.T) func(broker net.Conn) {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour), DNSNames: []string{"other\nlevel=INFO\x1b[2J"},
+	}
+	certificate, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	require.NoError(t, err)
+
+	return func(broker net.Conn) {
+		_ = tls.Server(broker, &tls.Config{
+			Certificates: []tls.Certificate{{Certificate: [][]byte{certificate}, PrivateKey: key}},
+		}).HandshakeContext(t.Context())
+		_ = broker.Close()
+	}
 }
 
 // handshakeTLS returns the error of a TLS handshake with a broker that acts on its end of the connection.

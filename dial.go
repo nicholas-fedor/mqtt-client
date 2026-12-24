@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+
+	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
 )
 
 // dial opens the network connection.
@@ -28,7 +30,7 @@ func (c *Config) dial(ctx context.Context) (net.Conn, error) {
 
 	conn, err := open(ctx, "tcp", c.Address)
 	if err != nil {
-		return nil, &networkError{err: fmt.Errorf("opening the connection: %w", err)}
+		return nil, &networkError{err: fmt.Errorf("opening the connection: %w", errtext.Wrap(err))}
 	}
 
 	if c.TLS == nil {
@@ -41,7 +43,7 @@ func (c *Config) dial(ctx context.Context) (net.Conn, error) {
 	if err != nil {
 		_ = conn.Close()
 
-		err = fmt.Errorf("TLS handshake: %w", err)
+		err = fmt.Errorf("TLS handshake: %w", errtext.Wrap(err))
 		if isBroken(err) {
 			err = &networkError{err: err}
 		}

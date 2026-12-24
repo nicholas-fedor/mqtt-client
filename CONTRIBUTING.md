@@ -79,6 +79,7 @@ The public packages are `mqtt` at the root, `packet`, `filestore` and `websocket
 | Internal package | Role |
 | --- | --- |
 | `internal/session` | Holds the session state and hands out packet identifiers |
+| `internal/errtext` | Keeps the text of others in errors short and on one line |
 | `internal/interop` | Tests against brokers in containers |
 | `internal/mqtttest` | A scripted broker for tests, with its own field definitions |
 

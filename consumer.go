@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -93,7 +94,7 @@ func (c *consumer) drop(delivery *Delivery, reason error) {
 
 	now, reportAt := int64(time.Since(c.start)), c.reportAt.Load()
 	if now >= reportAt && c.reportAt.CompareAndSwap(reportAt, now+int64(reportInterval)) {
-		c.report(fmt.Errorf("%w: message for %s: %w", ErrDropped, delivery.Topic, reason))
+		c.report(fmt.Errorf("%w: message for %s: %w", ErrDropped, errtext.Quote(delivery.Topic), reason))
 	}
 
 	if c.life.Err() == nil {

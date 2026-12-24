@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -88,7 +89,7 @@ func (r *requests) fail(request *Request, reason error) {
 		filter := request.subscribe.Subscriptions[0].Filter
 
 		r.forget(filter)
-		r.hooks.Report(fmt.Errorf("subscription to %s: %w", filter, reason))
+		r.hooks.Report(fmt.Errorf("subscription to %s: %w", errtext.Quote(filter), reason))
 	}
 
 	request.finish(Answer{Err: reason, Properties: nil, Codes: nil})
