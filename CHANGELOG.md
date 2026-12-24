@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Make a blocking publish allocate less by @nicholas-fedor in [#17](https://github.com/nicholas-fedor/mqtt-client/pull/17)
 - Make Connect free on a client that is connected by @nicholas-fedor in [#15](https://github.com/nicholas-fedor/mqtt-client/pull/15)
 
 ### Fixed
