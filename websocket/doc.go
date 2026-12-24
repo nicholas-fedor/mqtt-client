@@ -16,6 +16,9 @@
 // connection starts as an HTTP request. The TLS field of the client's configuration stays empty. It would run TLS a
 // second time inside the WebSocket connection.
 //
+// An HTTP proxy opens a tunnel to the broker for both schemes, and it has to allow that for the port of the broker.
+// [Options.HTTPClient] says what the scheme ws needs for it.
+//
 // # Changing Tokens
 //
 // The URL and [Options.Header] are the same for every connection. When one of them holds a token that expires, call

@@ -87,7 +87,7 @@ func describe(response *http.Response, failure error) error {
 
 	switch {
 	case errors.Is(failure, websocket.ErrBadStatus):
-		return &StatusError{Code: response.StatusCode}
+		return &StatusError{Code: response.StatusCode, proxy: false}
 	case agreed && !strings.EqualFold(response.Header.Get("Sec-WebSocket-Protocol"), subprotocol):
 		return &permanentError{err: fmt.Errorf("%w: %w", ErrSubprotocol, failure)}
 	case agreed || errors.Is(failure, http.ErrSchemeMismatch):
@@ -171,7 +171,12 @@ func refusal(failure error) error {
 //   - [*http.Response]: the answer of the server.
 //   - error: the reason why there is no answer, or nil.
 func (u *upgrade) RoundTrip(request *http.Request) (*http.Response, error) {
-	response, err := u.transport.RoundTrip(request)
+	transport, request, err := route(u.transport, request)
+	if err != nil {
+		return nil, err
+	}
+
+	response, err := transport.RoundTrip(request)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // The HTTP client describes it.
 	}

@@ -11,10 +11,13 @@ import (
 
 // StatusError reports a server that answers the request for a WebSocket connection with something else.
 //
-// A browser hides the answer, so a program never gets this error there.
+// It also reports a proxy that refuses the tunnel for a ws URL. A browser hides the answer, so a program never gets
+// this error there.
 type StatusError struct {
 	// Code is the HTTP status code.
 	Code int
+	// proxy is whether the answer is that of a proxy.
+	proxy bool
 }
 
 // permanentError is an error that another attempt does not repair.
@@ -34,9 +37,14 @@ var (
 // Error describes the answer.
 //
 // Returns:
-//   - string: the status code and its meaning.
+//   - string: who refused, the status code and its meaning.
 func (s *StatusError) Error() string {
-	text := "server refused the WebSocket connection: " + strconv.Itoa(s.Code)
+	text := "server refused the WebSocket connection: "
+	if s.proxy {
+		text = "proxy refused the tunnel: "
+	}
+
+	text += strconv.Itoa(s.Code)
 
 	if meaning := http.StatusText(s.Code); meaning != "" {
 		text += " " + meaning

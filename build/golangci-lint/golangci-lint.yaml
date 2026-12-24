@@ -69,6 +69,7 @@ linters:
           allow:
             - $gostd
             - github.com/coder/websocket
+            - golang.org/x/net/idna
         # Its part for browsers uses the WebSocket object itself.
         browser:
           list-mode: lax

@@ -33,7 +33,7 @@ func isPermanent(failure error) bool {
 	return ok && permanent.Permanent()
 }
 
-// TestStatusError proves the text of a refusal, and for which ones another attempt is of no use.
+// TestStatusError proves the text of a refusal by a server or a proxy, and for which ones another attempt is of no use.
 func TestStatusError(t *testing.T) {
 	t.Parallel()
 
@@ -54,6 +54,7 @@ func TestStatusError(t *testing.T) {
 		refusal := &StatusError{Code: code}
 		require.EqualError(t, refusal, "server refused the WebSocket connection: "+want.text)
 		assert.Equal(t, want.permanent, refusal.Permanent(), want.text)
+		require.EqualError(t, &StatusError{Code: code, proxy: true}, "proxy refused the tunnel: "+want.text)
 	}
 }
 
