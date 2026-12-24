@@ -9,9 +9,11 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"testing/synctest"
 
@@ -47,6 +49,11 @@ func serve(t *testing.T, subprotocol string) (*httptest.Server, <-chan *http.Req
 // dial connects to a server.
 func dial(ctx context.Context, server *httptest.Server) (net.Conn, error) {
 	return Dialer("ws://example.com", Options{HTTPClient: server.Client()})(ctx, "", "")
+}
+
+// refuse returns a CheckRedirect function that returns an error, or nil to accept every redirect.
+func refuse(err error) func(*http.Request, []*http.Request) error {
+	return func(*http.Request, []*http.Request) error { return err }
 }
 
 // connected returns the two ends of a connection. They close after the test.
@@ -251,8 +258,17 @@ func TestDialerHost(t *testing.T) {
 }
 
 // TestDialerRedirect proves that the client follows a redirect, but not to a URL without TLS and not for ever.
+//
+// A refusal is permanent, also that of the application. It is not when the error of the application says so, or when
+// the application could not decide.
 func TestDialerRedirect(t *testing.T) {
 	t.Parallel()
+
+	last := fmt.Errorf("own error: %w", http.ErrUseLastResponse)
+	busy := fmt.Errorf("own error: %w", &StatusError{Code: http.StatusServiceUnavailable})
+	canceled := fmt.Errorf("own error: %w", context.Canceled)
+	late := fmt.Errorf("own error: %w", os.ErrDeadlineExceeded)
+	lookup := &net.DNSError{Err: "server misbehaving", Name: "policy.example.com", IsTemporary: true}
 
 	for name, test := range map[string]struct {
 		// target is where the server redirects the first request to.
@@ -263,14 +279,22 @@ func TestDialerRedirect(t *testing.T) {
 		want error
 		// requests is how many requests the server gets.
 		requests int
+		// permanent is whether the client gives up.
+		permanent bool
 	}{
-		"same scheme":      {"wss://example.com/end", nil, nil, 2},
-		"without TLS":      {"ws://example.com/end", nil, errInsecure, 1},
-		"HTTP":             {"http://example.com/end", nil, errInsecure, 1},
-		"loop":             {"/", nil, errRedirects, 10},
-		"own check":        {"/end", func(*http.Request, []*http.Request) error { return errStub }, errStub, 1},
-		"own lax check":    {"http://example.com/end", func(*http.Request, []*http.Request) error { return nil }, errInsecure, 1},
-		"passes own check": {"/end", func(*http.Request, []*http.Request) error { return nil }, nil, 2},
+		"same scheme":      {"wss://example.com/end", nil, nil, 2, false},
+		"without TLS":      {"ws://example.com/end", nil, errInsecure, 1, true},
+		"HTTP":             {"http://example.com/end", nil, errInsecure, 1, true},
+		"loop":             {"/", nil, errRedirects, 10, true},
+		"own check":        {"/end", refuse(errStub), errStub, 1, true},
+		"own lax check":    {"http://example.com/end", refuse(nil), errInsecure, 1, true},
+		"passes own check": {"/end", refuse(nil), nil, 2, false},
+		// The HTTP client takes only the error itself for a request to use the last response.
+		"own check with a wrapped error": {"/end", refuse(last), last, 1, true},
+		"own check that can pass":        {"/end", refuse(busy), busy, 1, false},
+		"own check canceled":             {"/end", refuse(canceled), canceled, 1, false},
+		"own check out of time":          {"/end", refuse(late), late, 1, false},
+		"own check without network":      {"/end", refuse(lookup), lookup, 1, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -301,13 +325,23 @@ func TestDialerRedirect(t *testing.T) {
 				synctest.Wait()
 				require.ErrorIs(t, err, test.want)
 				assert.Equal(t, test.requests, requests)
-
-				if test.want != nil {
-					assert.Equal(t, !errors.Is(test.want, errStub), isPermanent(err))
-				}
+				assert.Equal(t, test.permanent, isPermanent(err))
 			})
 		})
 	}
+}
+
+// TestDialerRedirectAsAnswer proves that a redirect is the answer of the server when the application asks for that.
+func TestDialerRedirectAsAnswer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		server := httptest.NewTestServer(t, http.RedirectHandler("/end", http.StatusFound))
+		server.Client().CheckRedirect = refuse(http.ErrUseLastResponse)
+
+		_, err := dial(t.Context(), server)
+		assert.Equal(t, &StatusError{Code: http.StatusFound}, err)
+		assert.True(t, isPermanent(err))
+	})
 }
 
 // TestDialerHidesTheURL proves that the error of a request that fails does not show a token in the URL.

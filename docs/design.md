@@ -188,7 +188,7 @@ A server that does not select the `mqtt` subprotocol speaks WebSocket for some o
 
 WebSocket has a closing handshake of its own. The client closes a connection only when it is done with it, so it waits no longer than a second for the server. It then closes the network connection. A server that never sends the rest of a message could hold up a read for ever otherwise.
 
-The connection starts as an HTTP request, and the server can redirect it. The client does not follow a redirect from TLS to a URL without it, because the password would then go over the network in the clear. The errors of the request do not hold the URL, since that can have a token.
+The connection starts as an HTTP request, and the server can redirect it. The client does not follow a redirect from TLS to a URL without it, because the password would then go over the network in the clear. The application can refuse other redirects. The next attempt would get the same one, so a refusal ends the attempts. The client tries again when the error of the application says that it can pass. It also does so when the application could not decide, such as after a timeout. The errors of the request do not hold the URL, since that can have a token.
 
 ### Connecting From a Browser
 

@@ -133,6 +133,35 @@ func open(ctx context.Context, address string, options Options) (net.Conn, error
 	return &conn{Conn: stream, network: upgrade.network, closed: atomic.Bool{}}, nil
 }
 
+// refusal makes the refusal of a redirect permanent, because the next attempt gets the same redirect.
+//
+// Parameters:
+//   - failure: what the CheckRedirect function of the application returned.
+//
+// Returns:
+//   - error: the permanent error. It is the failure itself when that is no refusal, or when it has a method Permanent
+//     that decides.
+func refusal(failure error) error {
+	_, decides := errors.AsType[interface {
+		error
+		Permanent() bool
+	}](failure)
+	_, network := errors.AsType[net.Error](failure)
+
+	switch {
+	case failure == nil, decides:
+		return failure
+	case failure == http.ErrUseLastResponse: //nolint:err113,errorlint // The HTTP client compares it in the same way.
+		// The redirect becomes the answer of the server.
+		return failure
+	case network, errors.Is(failure, context.Canceled):
+		// The function could not decide, such as when it ran out of time.
+		return failure
+	default:
+		return &permanentError{err: failure}
+	}
+}
+
 // RoundTrip carries out a request, and notes the network connection when the server agrees to WebSocket.
 //
 // Parameters:
@@ -172,7 +201,7 @@ func (u *upgrade) client(base *http.Client) *http.Client {
 		case via[len(via)-1].URL.Scheme == "https" && request.URL.Scheme != "https":
 			return &permanentError{err: errInsecure}
 		case follow != nil:
-			return follow(request, via)
+			return refusal(follow(request, via))
 		case len(via) >= maxRequests:
 			return &permanentError{err: errRedirects}
 		default:
