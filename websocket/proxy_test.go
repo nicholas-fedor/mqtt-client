@@ -58,8 +58,24 @@ func count(transport *http.Transport) *atomic.Int32 {
 	return open
 }
 
-// TestDialerTunnelAddress proves which address the client dials for the URL of a proxy. The transport has only the older
-// dial function.
+// settings returns a transport that uses a proxy.
+func settings(t *testing.T, proxy *httptest.Server, address string) *http.Transport {
+	t.Helper()
+
+	transport, ok := proxy.Client().Transport.(*http.Transport)
+	require.True(t, ok)
+
+	parsed, err := url.Parse(address)
+	require.NoError(t, err)
+
+	transport = transport.Clone()
+	transport.Proxy = http.ProxyURL(parsed)
+
+	return transport
+}
+
+// TestDialerTunnelAddress proves which address the client dials for the URL of a proxy. The transport has only the
+// older dial function.
 func TestDialerTunnelAddress(t *testing.T) {
 	t.Parallel()
 
@@ -83,7 +99,7 @@ func TestDialerTunnelAddress(t *testing.T) {
 
 			dialed := make(chan string, 1)
 
-			_, err = tunneled(t.Context(), &http.Transport{
+			_, err = reach(t.Context(), "ws", &http.Transport{
 				Proxy: http.ProxyURL(address),
 				//nolint:staticcheck // Applications can still set this function.
 				Dial: func(network, address string) (net.Conn, error) {
@@ -99,7 +115,7 @@ func TestDialerTunnelAddress(t *testing.T) {
 }
 
 // TestDialerTunnelOwnTLS proves that a function of the application that dials with TLS applies to a proxy with a URL of
-// the scheme https, and only to that.
+// the scheme https, and only to that. The server behind the proxy uses TLS too.
 func TestDialerTunnelOwnTLS(t *testing.T) {
 	t.Parallel()
 
@@ -111,13 +127,15 @@ func TestDialerTunnelOwnTLS(t *testing.T) {
 		transport.DialTLS = func(network, address string) (net.Conn, error) { return dial(t.Context(), network, address) }
 	}
 
+	// The function is the current one of the transport or the older one, for a proxy with TLS and one without.
 	for name, test := range map[string]struct {
 		// scheme is that of the URL of the proxy.
 		scheme string
 		// change changes the transport, which has a function of its own.
 		change func(*http.Transport)
 	}{
-		"without TLS": {"http", keep}, "with TLS": {"https", keep}, "older function": {"https", older},
+		"without TLS": {"http", keep}, "without TLS, older function": {"http", older},
+		"with TLS": {"https", keep}, "with TLS, older function": {"https", older},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -128,7 +146,7 @@ func TestDialerTunnelOwnTLS(t *testing.T) {
 				require.NotNil(t, transport.DialTLSContext)
 				test.change(transport)
 
-				conn, err := tunneled(t.Context(), transport)
+				conn, err := reach(t.Context(), "wss", transport)
 				require.NoError(t, err)
 				assert.Equal(t, test.scheme == "https", (<-tunnels).TLS != nil)
 				require.NoError(t, (<-conns).CloseNow())
@@ -153,7 +171,7 @@ func TestDialerTunnelSecureProxy(t *testing.T) {
 	transport.DialContext = nil
 	transport.TLSClientConfig.NextProtos = []string{"h2", "http/1.1"}
 
-	conn, err := tunneled(t.Context(), transport)
+	conn, err := reach(t.Context(), "ws", transport)
 	require.NoError(t, err)
 
 	tunnel := <-tunnels
@@ -175,7 +193,7 @@ func TestDialerTunnelSecureProxy(t *testing.T) {
 			changed.TLSClientConfig = config
 			open := count(changed)
 
-			_, err := tunneled(t.Context(), changed)
+			_, err := reach(t.Context(), "ws", changed)
 
 			_, ok := errors.AsType[*tls.CertificateVerificationError](err)
 			assert.True(t, ok, "%+v", err)
@@ -216,7 +234,7 @@ func TestDialerTunnelServerName(t *testing.T) {
 					_ = proxy.Close()
 				}()
 
-				_, err := tunneled(t.Context(), &http.Transport{
+				_, err := reach(t.Context(), "ws", &http.Transport{
 					Proxy:           http.ProxyURL(&url.URL{Scheme: "https", Host: test.host}),
 					DialContext:     func(context.Context, string, string) (net.Conn, error) { return conn, nil },
 					TLSClientConfig: &tls.Config{ServerName: test.own},
@@ -236,7 +254,7 @@ func TestDialerTunnelHandshakeTimeout(t *testing.T) {
 		address := &url.URL{Scheme: "https", Host: "proxy.example.com"}
 		begin := time.Now()
 
-		_, err := tunneled(t.Context(), &http.Transport{
+		_, err := reach(t.Context(), "ws", &http.Transport{
 			Proxy:               http.ProxyURL(address),
 			DialContext:         func(context.Context, string, string) (net.Conn, error) { return conn, nil },
 			TLSHandshakeTimeout: time.Second,
