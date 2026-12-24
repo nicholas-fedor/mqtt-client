@@ -10,6 +10,7 @@ These are the sources behind the client. [Provenance](provenance.md) says which 
 | MQTT 3.1.1 | "MQTT Version 3.1.1", OASIS Standard, 29 October 2014, also ISO/IEC 20922:2016. <https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html> | Defines version 3.1.1 |
 | RFC 3629 | "UTF-8, a transformation format of ISO 10646", November 2003. <https://www.rfc-editor.org/rfc/rfc3629.html> | Defines the encoding of strings |
 | RFC 6455 | "The WebSocket Protocol", December 2011. <https://www.rfc-editor.org/rfc/rfc6455.html> | Defines the transport of the `websocket` module |
+| RFC 9110 | "HTTP Semantics", June 2022. <https://www.rfc-editor.org/rfc/rfc9110.html> | Defines how an HTTP proxy opens a tunnel |
 | WebSockets Standard | "WebSockets", WHATWG Living Standard. <https://websockets.spec.whatwg.org/> | Defines the WebSocket object of a browser |
 
 ## Brokers
@@ -25,6 +26,8 @@ These are the sources behind the client. [Provenance](provenance.md) says which 
 | Name | Source | Role |
 | --- | --- | --- |
 | coder/websocket | <https://github.com/coder/websocket> | Carries the connections of the `websocket` module |
+| golang.org/x/net/idna | <https://pkg.go.dev/golang.org/x/net/idna> | Converts the name of a proxy to ASCII |
+| net/http | <https://github.com/golang/go/tree/master/src/net/http> | Which settings of a transport apply to a proxy |
 
 ## Operating Systems
 
