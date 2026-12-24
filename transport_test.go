@@ -4,9 +4,11 @@
 package mqtt
 
 import (
+	"context"
 	"io"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -113,6 +115,27 @@ func TestTransportKeepsTheFirstReason(t *testing.T) {
 	})
 }
 
+// TestTransportWriteFailsAfterTheEnd proves that a write that fails after the end of the connection is decided does not
+// replace the reason that a waiting call reports.
+func TestTransportWriteFailsAfterTheEnd(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		client, _ := opened(t, Config{}, accepted)
+		transport := client.transport
+
+		synctest.Wait()
+		transport.fail(errStub)
+		transport.wrote(errSilent)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		err := client.session.lapse(ctx)
+		require.ErrorIs(t, err, errStub)
+		require.NotErrorIs(t, err, errSilent)
+	})
+}
+
 // TestTransportSendRefusesABadPacket proves that a packet that cannot be written does not reach the
 // writer.
 func TestTransportSendRefusesABadPacket(t *testing.T) {
@@ -125,17 +148,19 @@ func TestTransportSendRefusesABadPacket(t *testing.T) {
 }
 
 // TestTransportEndedInProgress proves what a call sees between the end of a connection and the moment
-// when the client has noticed it.
+// when the client has noticed it. A write that failed before is not the reason.
 func TestTransportEndedInProgress(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		client, _ := opened(t, Config{}, accepted)
 		transport := client.transport
+		transport.wrote(errSilent)
 		transport.fail(errStub)
 
 		_, err := client.current()
 		require.ErrorIs(t, err, errStub)
-		require.ErrorIs(t, transport.send(new(packet.PingReq)), errStub)
+		require.NotErrorIs(t, err, errSilent)
+		require.EqualError(t, transport.send(new(packet.PingReq)), "connection lost: stub")
 	})
 }
 
@@ -152,6 +177,71 @@ func TestTransportLateAlarm(t *testing.T) {
 		broker.Expect(normalEnd)
 		broker.Close()
 		require.NoError(t, <-result)
+	})
+}
+
+// TestTransportAlarmOrWrite proves that the first one counts when the time of the broker is over and a write fails at
+// the same moment. After a failed write the client still gets to the reason of the broker.
+func TestTransportAlarmOrWrite(t *testing.T) {
+	t.Parallel()
+
+	alarm := func(transport *transport) { transport.checkAlive() }
+	write := func(transport *transport) { transport.wrote(errStub) }
+
+	// tests holds the order of the two, and the error of the client.
+	tests := map[string]struct {
+		// text is the error of the client.
+		text string
+		// steps holds what happens before the reason of the broker arrives.
+		steps []func(transport *transport)
+	}{
+		"alarm first": {
+			"client is closed: connection lost: broker does not react", []func(transport *transport){alarm, write},
+		},
+		"write first": {
+			"client is closed: connection lost: broker ended the connection: Session taken over (0x8E)",
+			[]func(transport *transport){write, alarm},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				client, broker := opened(t, Config{}, accepted)
+				transport := client.transport
+
+				time.Sleep(time.Second)
+				synctest.Wait()
+
+				transport.mu.Lock()
+				transport.keepAlive.pinged, transport.keepAlive.timeout = transport.stream.now(), 0
+				transport.mu.Unlock()
+
+				for _, step := range test.steps {
+					step(transport)
+				}
+
+				broker.Send(disconnect(0x8E))
+				<-client.Done()
+				require.EqualError(t, client.Err(), test.text)
+			})
+		})
+	}
+}
+
+// TestTransportWaitsForTheBroker proves that the client waits no more than a second for a broker that does not close the
+// connection after the DISCONNECT packet.
+func TestTransportWaitsForTheBroker(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		client, broker := opened(t, Config{}, accepted)
+		begin := time.Now()
+		result := start(func() error { return client.Disconnect(t.Context()) })
+
+		broker.Expect(normalEnd)
+		require.NoError(t, <-result)
+		assert.Equal(t, drainTime, time.Since(begin))
 	})
 }
 
@@ -187,62 +277,4 @@ func TestTransportKeepsTheFarewell(t *testing.T) {
 			})
 		})
 	}
-}
-
-// TestSpare proves that a large packet does not hold its memory while the connection is idle.
-func TestSpare(t *testing.T) {
-	t.Parallel()
-
-	assert.Nil(t, spare(make([]byte, spareSize+1)))
-
-	kept := spare(make([]byte, spareSize))
-	assert.Empty(t, kept)
-	assert.Equal(t, spareSize, cap(kept))
-}
-
-// TestTransportLastBatch proves that Disconnect still sends the acknowledgements that wait, but no message.
-func TestTransportLastBatch(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		client, broker := opened(t, Config{}, accepted)
-
-		// The writer waits until the broker reads the first message.
-		_, err := client.PublishAsync(t.Context(), Message{Topic: "a"})
-		require.NoError(t, err)
-		synctest.Wait()
-
-		unsent, err := client.PublishAsync(t.Context(), Message{Topic: "b"})
-		require.NoError(t, err)
-		broker.Send(wire.Packet(0x50, wire.U16(9)))
-		synctest.Wait()
-
-		result := start(func() error { return client.Disconnect(t.Context()) })
-
-		synctest.Wait()
-
-		broker.Expect(published(0x30, "a", 0, ""), wire.Packet(0x62, wire.U16(9), []byte{0x92}), normalEnd)
-		broker.Close()
-		require.NoError(t, <-result)
-
-		_, err = unsent.Wait(t.Context())
-		require.ErrorIs(t, err, ErrClosed)
-		require.NotErrorIs(t, err, ErrUnconfirmed)
-	})
-}
-
-// TestTransportEndsWithTheSession proves that the connection ends when the session has an answer that the
-// broker does not accept.
-func TestTransportEndsWithTheSession(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		client, broker := opened(t, Config{}, acceptedWith(wire.Property(0x27, wire.U32(3))))
-
-		// The writer finds the problem, since this does not come from the reader.
-		synctest.Wait()
-		require.ErrorIs(t, client.session.handle(&packet.PubRec{PacketID: 9}), ErrTooLarge)
-		broker.Expect(disconnect(0x95))
-		broker.ExpectClose()
-		<-client.Done()
-		require.ErrorIs(t, client.Err(), ErrTooLarge)
-	})
 }

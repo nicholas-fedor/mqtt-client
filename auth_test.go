@@ -246,6 +246,78 @@ func TestReauthenticateEndsWithTheConnection(t *testing.T) {
 	})
 }
 
+// TestReauthenticateWriteFails proves that a call whose write fails returns the reason of the broker, and that its end
+// does not keep the client from that reason.
+func TestReauthenticateWriteFails(t *testing.T) {
+	t.Parallel()
+
+	const takenOver = "connection lost: broker ended the connection: Session taken over (0x8E)"
+
+	// tests holds how long the call can take, and its error. The broker answers after half a second.
+	tests := map[string]struct {
+		// text is the error of the call.
+		text string
+		// limit is the most time that the call has.
+		limit time.Duration
+	}{
+		"waits": {takenOver, time.Minute},
+		"ends":  {"connection lost: stub", drainTime / 4},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				authenticator := new(stubAuthenticator)
+				client, broker := opened(t, Config{Authenticator: authenticator}, authenticated())
+				deafen(t, client)
+
+				authenticator.calls = nil
+
+				ctx, cancel := context.WithTimeout(t.Context(), test.limit)
+				defer cancel()
+
+				result := start(func() error { return client.Reauthenticate(ctx) })
+
+				time.Sleep(drainTime / 2)
+				broker.Send(auth(0x18, "one"), disconnect(0x8E))
+				require.EqualError(t, <-result, test.text)
+				<-client.Done()
+				assertReason(t, packet.SessionTakenOver, client.Err())
+				assert.Equal(t, []string{"start "}, authenticator.calls)
+			})
+		})
+	}
+}
+
+// TestReauthenticateWaitsForAFailedWrite proves that a call that waits for its turn does not start the authenticator
+// after a failed write.
+func TestReauthenticateWaitsForAFailedWrite(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		authenticator := new(stubAuthenticator)
+		client, broker := opened(t, Config{Authenticator: authenticator}, authenticated())
+		authenticator.calls = nil
+
+		ctx, cancel := context.WithTimeout(t.Context(), drainTime/2)
+		defer cancel()
+
+		first := start(func() error { return client.Reauthenticate(ctx) })
+		broker.Expect(auth(0x19, "first"))
+
+		second := start(func() error { return client.Reauthenticate(t.Context()) })
+
+		breakWrite(t, client)
+		require.EqualError(t, <-first, "connection lost: stub")
+		require.EqualError(t, <-second, "connection lost: stub")
+		assert.Equal(t, []string{"start "}, authenticator.calls)
+
+		broker.Send(disconnect(0x8E))
+		<-client.Done()
+		assertReason(t, packet.SessionTakenOver, client.Err())
+	})
+}
+
 // TestReauthenticateWaits proves that only one exchange runs at a time.
 func TestReauthenticateWaits(t *testing.T) {
 	t.Parallel()

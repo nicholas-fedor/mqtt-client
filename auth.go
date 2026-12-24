@@ -67,9 +67,7 @@ func (c *Client) Reauthenticate(ctx context.Context) error {
 
 	err = transport.authenticate(ctx, c.opener.exchanger)
 	if err != nil {
-		transport.fail(err)
-
-		return context.Cause(transport.life) //nolint:contextcheck // It can have ended for an earlier reason.
+		return transport.forfeit(err)
 	}
 
 	return nil
@@ -229,6 +227,11 @@ func (e *exchanger) succeed(ctx context.Context, success *packet.Auth) error {
 // Returns:
 //   - error: the reason why the authentication failed, or nil.
 func (t *transport) authenticate(ctx context.Context, exchanger *exchanger) error {
+	if t.open.Err() != nil {
+		// The connection has begun to end while the call waited for its turn.
+		return t.reason()
+	}
+
 	data, err := exchanger.start(ctx)
 	if err != nil {
 		return err
@@ -274,7 +277,28 @@ func (t *transport) expectChallenges(challenges chan<- *packet.Auth) {
 	t.challenges = challenges
 }
 
-// passChallenge passes an AUTH packet to the re-authentication that waits for it.
+// forfeit ends the connection after a failed re-authentication. After a failed write it leaves the end to the reader,
+// which can still get to the reason of the broker.
+//
+// Parameters:
+//   - failure: why the authentication failed.
+//
+// Returns:
+//   - error: the reason for the end of the connection, or the failed write as long as that is not decided.
+func (t *transport) forfeit(failure error) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.open.Err() == nil {
+		// Only 5.0 has an authentication, so there is always a DISCONNECT packet.
+		t.decide(lost(failure), t.stream.lastWords(failure))
+	}
+
+	return t.reason()
+}
+
+// passChallenge passes an AUTH packet to the re-authentication that waits for it. It ignores the packet when the client
+// cannot answer anymore.
 //
 // Parameters:
 //   - challenge: the packet.
@@ -284,6 +308,10 @@ func (t *transport) expectChallenges(challenges chan<- *packet.Auth) {
 func (t *transport) passChallenge(challenge *packet.Auth) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
+	if t.open.Err() != nil {
+		return nil
+	}
 
 	select {
 	case t.challenges <- challenge:
@@ -304,8 +332,8 @@ func (t *transport) send(next packet.Packet) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if t.life.Err() != nil {
-		return context.Cause(t.life)
+	if t.open.Err() != nil {
+		return t.reason()
 	}
 
 	outgoing, err := t.terms.Append(t.outgoing, next)

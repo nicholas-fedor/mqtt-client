@@ -200,7 +200,7 @@ func TestClientConnectWhileConnected(t *testing.T) {
 }
 
 // TestClientConnectWhileTheConnectionEnds proves that Connect does not open a second connection while the
-// client still waits for the broker to close the first one, and that it tells why the client stops.
+// client still waits for the broker to close the first one, and that it tells why there is no connection.
 func TestClientConnectWhileTheConnectionEnds(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -213,7 +213,14 @@ func TestClientConnectWhileTheConnectionEnds(t *testing.T) {
 		_, connected := client.Connection()
 		require.False(t, connected)
 
-		err := client.Connect(t.Context())
+		ctx, cancel := context.WithTimeout(t.Context(), drainTime/2)
+		defer cancel()
+
+		err := client.Connect(ctx)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, packet.ErrProtocol)
+
+		err = client.Connect(t.Context())
 		require.ErrorIs(t, err, ErrClosed)
 		require.ErrorIs(t, err, packet.ErrProtocol)
 
