@@ -20,6 +20,9 @@ type Options struct {
 	Header http.Header
 	// HTTPClient makes the request. Its transport holds the settings for TLS and proxies. The default is
 	// [http.DefaultClient], which uses the proxy of the environment.
+	//
+	// When its CheckRedirect function refuses a redirect, the error is permanent. A [net.Error] or the error of a
+	// context that has ended is no refusal. An error with a method Permanent() bool decides itself.
 	HTTPClient *http.Client
 }
 
