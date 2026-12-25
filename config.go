@@ -32,7 +32,8 @@ type Config struct {
 	// The Close method of the connection has to end every read and write that waits, and must not wait long itself.
 	//
 	// [Client.Connect] tries again after an error of Dial, unless a certificate does not check out. An error with a
-	// method Permanent() bool decides that itself. When it returns true, Connect returns the error at once.
+	// method Permanent() bool decides that itself. When it returns true, Connect returns the error at once. After the
+	// first connection the method has no effect, and Retry decides instead.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 	// OnConnect is called after each connection. The hooks run one at a time, and a hook can call any
 	// method of the client.

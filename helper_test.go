@@ -170,12 +170,15 @@ func sessionExpiry(seconds uint32) []byte {
 	return wire.Property(0x11, wire.U32(seconds))
 }
 
-// clientFor returns a client that connects to the network, and closes it after the test. Unless the
-// configuration says otherwise, it does not connect again.
+// clientFor returns a client and closes it after the test. Unless the configuration says otherwise, it connects to the
+// network and does not connect again.
 func clientFor(t *testing.T, network *wire.Network, config Config) *Client {
 	t.Helper()
 
-	config.Dial = network.Dial
+	if config.Dial == nil {
+		config.Dial = network.Dial
+	}
+
 	if config.ClientID == "" {
 		config.ClientID = "c"
 	}
