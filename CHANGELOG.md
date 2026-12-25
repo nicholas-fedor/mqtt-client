@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Make a blocking publish allocate less by @nicholas-fedor in [#17](https://github.com/nicholas-fedor/mqtt-client/pull/17)
 - Make Connect free on a client that is connected by @nicholas-fedor in [#15](https://github.com/nicholas-fedor/mqtt-client/pull/15)
 
+### Chores
+
+- **deps:** Update emqx/emqx docker tag to v6.3.4 by @renovate[bot] in [#37](https://github.com/nicholas-fedor/mqtt-client/pull/37)
+
 ### Documentation
 
 - Explain how to connect through a proxy by @nicholas-fedor in [#19](https://github.com/nicholas-fedor/mqtt-client/pull/19)
