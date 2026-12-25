@@ -12,11 +12,9 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 )
 
@@ -32,31 +30,6 @@ type tunnel struct {
 
 // answerTimeout is how long a proxy has to answer. The HTTP client gives it as long for a request with TLS.
 const answerTimeout = time.Minute
-
-// takeCredentials removes the password for a proxy from a header.
-//
-// Parameters:
-//   - header: the header. It loses every Proxy-Authorization field, in capital and in small letters.
-//
-// Returns:
-//   - string: the value of the field, or an empty string.
-func takeCredentials(header http.Header) string {
-	credentials := header.Get("Proxy-Authorization")
-
-	for name, values := range header {
-		if !strings.EqualFold(name, "Proxy-Authorization") {
-			continue
-		}
-
-		if len(values) > 0 {
-			credentials = cmp.Or(credentials, values[0])
-		}
-
-		delete(header, name)
-	}
-
-	return credentials
-}
 
 // header returns the fields for the proxy.
 //
@@ -80,16 +53,21 @@ func (t *tunnel) header(ctx context.Context, target string) (http.Header, error)
 		}
 	}
 
-	header := make(http.Header)
-	maps.Copy(header, added)
+	header := respell(added)
+	if header == nil {
+		header = make(http.Header)
+	}
 
-	credentials := cmp.Or(takeCredentials(header), t.credentials)
+	credentials := cmp.Or(header.Get("Proxy-Authorization"), t.credentials)
 
 	if user := t.proxy.User; user != nil {
 		password, _ := user.Password()
 
 		credentials = "Basic " + base64.StdEncoding.EncodeToString([]byte(user.Username()+":"+password))
 	}
+
+	// Without a password the proxy gets no field, not even an empty one of the application.
+	header.Del("Proxy-Authorization")
 
 	if credentials != "" {
 		header.Set("Proxy-Authorization", credentials)

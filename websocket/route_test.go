@@ -169,7 +169,9 @@ func TestDialerOwnTLS(t *testing.T) {
 }
 
 // TestDialerCredentialsAfterRedirect proves that only the receiver of the first request gets a Proxy-Authorization
-// field. A redirect can lead to a request with another proxy or without one.
+// field. A redirect can lead to a request with another proxy or without one. The function for the proxy adds another
+// value in small letters to each request, and nobody else gets that one either. It finds the spelling of the
+// application.
 func TestDialerCredentialsAfterRedirect(t *testing.T) {
 	t.Parallel()
 
@@ -215,8 +217,10 @@ func TestDialerCredentialsAfterRedirect(t *testing.T) {
 				proxied := transport.DialContext
 				asked := 0
 
-				transport.Proxy = func(*http.Request) (*url.URL, error) {
+				transport.Proxy = func(request *http.Request) (*url.URL, error) {
 					asked++
+					assert.Contains(t, request.Header, "PROXY-AUTHORIZATION")
+					request.Header["proxy-authorization"] = []string{"Basic added"}
 
 					return test.ways[asked-1], nil
 				}
@@ -229,7 +233,7 @@ func TestDialerCredentialsAfterRedirect(t *testing.T) {
 				}
 
 				_, err := Dialer("ws://example.com/mqtt", Options{
-					Header:     http.Header{"proxy-authorization": {field}},
+					Header:     http.Header{"PROXY-AUTHORIZATION": {field}},
 					HTTPClient: &http.Client{Transport: transport},
 				})(t.Context(), "", "")
 				require.EqualError(t, err, "server refused the WebSocket connection: 404 Not Found")
@@ -282,7 +286,7 @@ func TestBind(t *testing.T) {
 	}
 }
 
-// TestSendAsItIs proves which requests go to the transport of the application as they are.
+// TestSendAsItIs proves which requests go to the transport of the application itself.
 func TestSendAsItIs(t *testing.T) {
 	t.Parallel()
 
