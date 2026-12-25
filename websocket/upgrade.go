@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -153,7 +154,8 @@ func (u *upgrade) client(base *http.Client) *http.Client {
 		delete(request.Header, "Referer")
 
 		if own, ok := via[0].Header["Referer"]; ok {
-			request.Header["Referer"] = own
+			// The application can change the values. A copy keeps that away from the next redirect.
+			request.Header["Referer"] = slices.Clone(own)
 		}
 
 		switch {

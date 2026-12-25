@@ -340,3 +340,38 @@ func TestDialerRedirectReferer(t *testing.T) {
 		})
 	}
 }
+
+// TestDialerRedirectRefererPerTarget proves that the application can change its Referer field for the target of one
+// redirect. The next target gets the field without that change.
+func TestDialerRedirectRefererPerTarget(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var fields []string
+
+		server := httptest.NewTestServer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			fields = append(fields, request.Header.Get("Referer"))
+
+			switch request.URL.Path {
+			case "/":
+				http.Redirect(writer, request, "/middle", http.StatusFound)
+			case "/middle":
+				http.Redirect(writer, request, "/end", http.StatusFound)
+			default:
+				http.NotFound(writer, request)
+			}
+		}))
+		client := server.Client()
+		client.CheckRedirect = func(request *http.Request, _ []*http.Request) error {
+			if request.URL.Path == "/middle" {
+				request.Header["Referer"][0] = "changed"
+			}
+
+			return nil
+		}
+
+		options := Options{Header: http.Header{"Referer": {"own"}}, HTTPClient: client}
+		_, err := Dialer("ws://example.com/", options)(t.Context(), "", "")
+		require.ErrorContains(t, err, "404")
+		assert.Equal(t, []string{"own", "changed", "own"}, fields)
+	})
+}
