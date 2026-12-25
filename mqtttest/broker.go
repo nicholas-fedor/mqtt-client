@@ -99,8 +99,9 @@ func (b *Broker) Dial(_ context.Context, _, address string) (net.Conn, error) {
 // Listen accepts connections on a port of this machine until the end of the test. The test must not run in a bubble of
 // [testing/synctest].
 //
-// Any program on the machine can connect to the port. The CONNECT packet has the client identifier, which tells the
-// clients apart.
+// Any program on the machine can connect to the port, and its mistakes also fail the test. The client identifier in the
+// CONNECT packet tells the clients apart. To keep other programs out, use [Broker.Dial], or have TLS require a client
+// certificate.
 //
 // Returns:
 //   - string: the address, such as "127.0.0.1:41234".
