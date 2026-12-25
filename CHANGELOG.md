@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **mqtttest:** Add a broker for the tests of programs that use MQTT by @nicholas-fedor in [#39](https://github.com/nicholas-fedor/mqtt-client/pull/39)
+
 ### Changed
 
 - Make a blocking publish allocate less by @nicholas-fedor in [#17](https://github.com/nicholas-fedor/mqtt-client/pull/17)
