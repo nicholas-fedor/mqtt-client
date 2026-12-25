@@ -27,7 +27,8 @@
 // # Errors
 //
 // Some errors of the function have a method Permanent that returns true. They report something that another attempt
-// does not repair, such as a wrong path. The client then stops trying for the first connection. It judges on its own
+// does not repair, such as a wrong path. The client then stops trying for the first connection. After that one, the
+// Retry function of its configuration decides instead, and the default tries again. The client judges on its own
 // whether a certificate checks out.
 //
 // # Browsers

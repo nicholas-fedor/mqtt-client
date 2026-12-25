@@ -328,3 +328,16 @@ func TestSendKeepsTheRequest(t *testing.T) {
 	require.ErrorIs(t, err, errStub)
 	assert.Equal(t, http.Header{"Proxy-Authorization": {"Basic secret"}}, request.Header)
 }
+
+// TestDialerOtherTransport proves that the error of a transport that is not an [*http.Transport] stays as it is, also
+// when it wraps one and quotes the answer.
+func TestDialerOtherTransport(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		client := httptest.NewTestServer(t, say(t, "quoted\r\n")).Client()
+		client.Transport = wrapping{client.Transport}
+
+		_, err := Dialer("ws://example.com", Options{HTTPClient: client})(t.Context(), "", "")
+		require.ErrorContains(t, err, "quoted")
+	})
+}

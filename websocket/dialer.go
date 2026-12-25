@@ -28,6 +28,12 @@ type Options struct {
 	// the proxy in its own way. Many proxies then do not pass on the request for a ws URL, and a proxy that refuses the
 	// request for a wss URL causes no [*StatusError].
 	//
+	// A server can copy a token from the URL into its answer, so the errors of the module do not quote an answer. An
+	// error from the code of the application stays as it is and can quote one. Such code can be a transport other than
+	// an [*http.Transport], a function such as OnProxyConnectResponse or a hook of a trace. When a connection from a
+	// dial function fails in the middle of an answer, its error stays only if it is a [net.Error] or has a method
+	// Permanent() bool.
+	//
 	// When the transport has a Proxy function, its MaxConnsPerHost limit counts the requests of the module apart from
 	// all others, even without a proxy. An application that needs one limit for both has to keep it itself.
 	//

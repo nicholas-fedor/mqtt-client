@@ -12,6 +12,7 @@ import (
 	"math"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -346,6 +347,38 @@ func TestReconnectAfterARefusal(t *testing.T) {
 		calls, failures := events.all()
 		assert.Equal(t, []string{"error: " + refusal, "present: false"}, calls[2:])
 		assert.Equal(t, "2: "+refusal, failures[1])
+	})
+}
+
+// TestReconnectAfterAPermanentError proves that a permanent error of the dial function does not stop a client that the
+// broker has accepted before. Retry gets the error.
+func TestReconnectAfterAPermanentError(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var dials atomic.Int64
+
+		events, network := new(record), wire.NewNetwork(t)
+		client := clientFor(t, network, events.watching(Config{
+			Dial: func(ctx context.Context, protocol, address string) (net.Conn, error) {
+				if dials.Add(1) == 2 {
+					return nil, stubError(true)
+				}
+
+				return network.Dial(ctx, protocol, address)
+			},
+		}))
+
+		result := start(func() error { return client.Connect(t.Context()) })
+		accept(t, network, result, accepted).Close()
+
+		broker := network.Accept()
+		broker.Receive()
+		broker.Send(accepted)
+
+		calls, failures := events.all()
+		assert.Equal(t, "present: false", calls[len(calls)-1])
+		require.Len(t, failures, 2)
+		assert.Contains(t, failures[1], "stub")
 	})
 }
 
