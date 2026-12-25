@@ -293,8 +293,8 @@ func TestDialerRedirectReferer(t *testing.T) {
 
 	const own = "https://own.example.com"
 
-	// The field comes from the header, in either spelling and also empty, or from the check of the application. The target
-	// gets that value, or no field when the application sets none.
+	// The field comes from the header, in either spelling and also empty, or from the check of the application. The
+	// target gets that value, or no field when the application sets none.
 	for name, test := range map[string]struct {
 		// header holds the fields of the application.
 		header http.Header
@@ -318,7 +318,7 @@ func TestDialerRedirectReferer(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				fields := make(chan []string, 1)
-				server := httptest.NewTestServer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				handler := func(writer http.ResponseWriter, request *http.Request) {
 					if request.Host == "example.com" {
 						http.Redirect(writer, request, "ws://other.example.com", http.StatusFound)
 
@@ -328,8 +328,8 @@ func TestDialerRedirectReferer(t *testing.T) {
 					fields <- request.Header["Referer"]
 
 					http.NotFound(writer, request)
-				}))
-				client := server.Client()
+				}
+				client := httptest.NewTestServer(t, http.HandlerFunc(handler)).Client()
 				client.CheckRedirect = test.check
 
 				options := Options{Header: test.header, HTTPClient: client}

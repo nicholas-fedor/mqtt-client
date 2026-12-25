@@ -38,17 +38,54 @@ func chosen(ctx context.Context) choice {
 	return way
 }
 
-// bind keeps the Proxy-Authorization field of an attempt with the receiver of its first request. A redirect can lead to
-// a request with another proxy or without one, and the field is not for that.
+// choose asks the function of the application for the proxy of a request.
 //
 // Parameters:
-//   - request: the request. It stays as it is.
+//   - request: the request. The function can change its fields.
+//
+// Returns:
+//   - role: the role of the stand-in for the request. It has no settings without an [*http.Transport].
+//   - [*url.URL]: the proxy, or nil when there is none or the module cannot know it.
+//   - error: the error of the function, or nil.
+func (u *upgrade) choose(request *http.Request) (role, *url.URL, error) {
+	settings, ok := u.transport.(*http.Transport)
+	part := role{settings: settings, proxy: "", tunnel: false}
+
+	var proxy *url.URL
+
+	if ok && settings.Proxy != nil {
+		var err error
+
+		// The function can choose another proxy each time, so nothing else calls it for this request.
+		proxy, err = settings.Proxy(request)
+		if err != nil {
+			return part, nil, fmt.Errorf("choosing the proxy: %w", err)
+		}
+	}
+
+	if proxy != nil {
+		part.proxy = proxy.String()
+		part.tunnel = proxy.Scheme != "socks5" && proxy.Scheme != "socks5h"
+	}
+
+	return part, proxy, nil
+}
+
+// bind returns the request that goes out. It keeps the Proxy-Authorization field of an attempt with the receiver of its
+// first request. A redirect can lead to a request with another proxy or without one, and the field is not for that.
+//
+// Parameters:
+//   - request: the request, after the choice of its proxy. It stays as it is.
 //   - part: the role of the stand-in for the request.
 //
 // Returns:
-//   - [*http.Request]: a copy of the request. It has no such field when somebody else gets it.
+//   - [*http.Request]: a copy of the request. The fields that the HTTP client or the module handles itself have their
+//     usual spelling. It has no Proxy-Authorization field when somebody else gets it.
 func (u *upgrade) bind(request *http.Request, part role) *http.Request {
-	bound := request.Clone(request.Context())
+	bound := request.WithContext(request.Context())
+	// Only the copy changes, so the functions of the application that choose a proxy or check a redirect find its own
+	// spelling. They can also add fields in any spelling.
+	bound.Header = respell(request.Header)
 
 	if !part.tunnel {
 		// The server gets the fields, also through a SOCKS proxy.
@@ -60,7 +97,7 @@ func (u *upgrade) bind(request *http.Request, part role) *http.Request {
 	}
 
 	if u.receiver != part {
-		takeCredentials(bound.Header)
+		bound.Header.Del("Proxy-Authorization")
 	}
 
 	return bound
@@ -73,15 +110,23 @@ func (u *upgrade) bind(request *http.Request, part role) *http.Request {
 // request to the proxy itself, which often drops the fields for WebSocket.
 //
 // Parameters:
-//   - request: the request. The end of its context also ends the dial. The transport of the application gets it as it
-//     is when the proxy is not known, because there is no Proxy function or no [*http.Transport].
+//   - request: the request. The end of its context also ends the dial. The transport of the application itself carries
+//     it out when the proxy is not known, because there is no Proxy function or no [*http.Transport].
 //
 // Returns:
 //   - [*http.Response]: the answer of the server. The caller has to close its body.
 //   - error: the reason why there is no answer, or nil.
 func (u *upgrade) send(request *http.Request) (*http.Response, error) {
-	settings, ok := u.transport.(*http.Transport)
-	if !ok {
+	part, proxy, err := u.choose(request)
+	if err != nil {
+		return nil, err
+	}
+
+	request = u.bind(request, part)
+
+	settings := part.settings
+
+	if settings == nil {
 		return u.transport.RoundTrip(request) //nolint:wrapcheck // The HTTP client describes it.
 	}
 
@@ -89,23 +134,13 @@ func (u *upgrade) send(request *http.Request) (*http.Response, error) {
 		return exchange(settings, request)
 	}
 
-	// The function can choose another proxy each time, so nothing else calls it for this request.
-	proxy, err := settings.Proxy(request)
-	if err != nil {
-		return nil, fmt.Errorf("choosing the proxy: %w", err)
-	}
-
-	ctx, dial, part := request.Context(), plain(settings), role{settings: settings, proxy: "", tunnel: false}
-
-	if proxy != nil {
-		part.proxy = proxy.String()
-		part.tunnel = proxy.Scheme != "socks5" && proxy.Scheme != "socks5h"
-	}
-
-	request = u.bind(request, part)
+	ctx, dial := request.Context(), plain(settings)
 
 	if part.tunnel {
-		opener := &tunnel{transport: settings, proxy: proxy, credentials: takeCredentials(request.Header)}
+		credentials := request.Header.Get("Proxy-Authorization")
+		request.Header.Del("Proxy-Authorization")
+
+		opener := &tunnel{transport: settings, proxy: proxy, credentials: credentials}
 
 		proxy, dial = nil, opener.open
 	}

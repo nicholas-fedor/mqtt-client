@@ -205,7 +205,8 @@ func TestDialerTunnelFunctions(t *testing.T) {
 	}
 }
 
-// TestDialerTunnelHeader proves that the fields of the function take the place of the fixed ones.
+// TestDialerTunnelHeader proves that the fields of the function take the place of the fixed ones. The proxy still gets
+// one Host field, which names the server.
 func TestDialerTunnelHeader(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -214,13 +215,15 @@ func TestDialerTunnelHeader(t *testing.T) {
 		transport := settings(t, httptest.NewTestServer(t, handler), "http://proxy.example.com")
 		transport.ProxyConnectHeader = http.Header{"X-Fixed": {"value"}}
 		transport.GetProxyConnectHeader = func(_ context.Context, proxy *url.URL, target string) (http.Header, error) {
-			return http.Header{"X-Proxy": {proxy.Host}, "X-Target": {target}}, nil
+			return http.Header{"X-Proxy": {proxy.Host}, "X-Target": {target}, "host": {"other.example.com"}}, nil
 		}
 
 		conn, err := reach(t.Context(), "ws", transport)
 		require.NoError(t, err)
 
-		header := (<-tunnels).Header
+		request := <-tunnels
+		header := request.Header
+		assert.Equal(t, "example.com:80", request.Host)
 		assert.Equal(t, "proxy.example.com", header.Get("X-Proxy"))
 		assert.Equal(t, "example.com:80", header.Get("X-Target"))
 		assert.Empty(t, header.Get("X-Fixed"))
@@ -238,6 +241,8 @@ func TestDialerTunnelCredentials(t *testing.T) {
 
 	usual := http.Header{"Proxy-Authorization": {"Basic usual"}}
 	small := http.Header{"proxy-authorization": {"Basic small"}}
+	mixed := http.Header{"Proxy-Authorization": {""}, "proxy-authorization": {"Basic small"}}
+	empty := http.Header{"Proxy-Authorization": {""}, "proxy-authorization": {""}}
 
 	for name, test := range map[string]struct {
 		// proxy is the URL of the proxy.
@@ -252,6 +257,9 @@ func TestDialerTunnelCredentials(t *testing.T) {
 		"request without a value":  {"http://proxy.example.com", http.Header{"proxy-authorization": {}}, nil, nil},
 		"fields":                   {"http://proxy.example.com", small, usual, []string{"Basic usual"}},
 		"fields in small letters":  {"http://proxy.example.com", usual, small, []string{"Basic small"}},
+		"request, usual one empty": {"http://proxy.example.com", mixed, nil, []string{"Basic small"}},
+		"fields, usual one empty":  {"http://proxy.example.com", usual, mixed, []string{"Basic small"}},
+		"only empty values":        {"http://proxy.example.com", empty, empty, nil},
 		"URL": {
 			"http://user:secret@proxy.example.com", usual, small, []string{"Basic dXNlcjpzZWNyZXQ="},
 		},
@@ -275,19 +283,6 @@ func TestDialerTunnelCredentials(t *testing.T) {
 				_ = conn.Close()
 			})
 		})
-	}
-}
-
-// TestTakeCredentials proves that the usual spelling of the field comes first, whatever the order of the map.
-func TestTakeCredentials(t *testing.T) {
-	t.Parallel()
-
-	for range 100 {
-		header := http.Header{
-			"Proxy-Authorization": {"Basic usual"}, "proxy-authorization": {"Basic small"}, "X-Other": {"value"},
-		}
-		require.Equal(t, "Basic usual", takeCredentials(header))
-		require.Equal(t, http.Header{"X-Other": {"value"}}, header)
 	}
 }
 

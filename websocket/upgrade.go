@@ -88,8 +88,8 @@ func open(ctx context.Context, address string, options Options) (net.Conn, error
 
 	//nolint:bodyclose,exhaustruct_v5 // The library closes the body, and MQTT does not need its other options.
 	opened, response, err := websocket.Dial(ctx, address, &websocket.DialOptions{
-		HTTPClient: upgrade.client(options.HTTPClient), HTTPHeader: options.Header, Host: options.Header.Get("Host"),
-		Subprotocols: []string{subprotocol},
+		HTTPClient: upgrade.client(options.HTTPClient), HTTPHeader: options.Header,
+		Host: respell(options.Header).Get("Host"), Subprotocols: []string{subprotocol},
 	})
 	if err != nil {
 		return nil, describe(response, err)
