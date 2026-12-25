@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	wire "github.com/nicholas-fedor/mqtt-client/internal/mqtttest"
+	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 )
 
 // TestReadRefusesTheHeader proves that a packet is refused when its first byte or its length breaks a

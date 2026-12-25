@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	wire "github.com/nicholas-fedor/mqtt-client/internal/mqtttest"
+	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 

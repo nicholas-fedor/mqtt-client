@@ -256,6 +256,43 @@ The client connects with 5.0. When the broker refuses that version, it connects 
 
 `Connection` tells which version is in use. Options that only 5.0 has give `ErrUnsupported` on a 3.1.1 connection. The client never drops them silently.
 
+### Testing Your Program
+
+The `mqtttest` package has a broker for tests. It runs in the process of the test and accepts every client, message and subscription. The test looks at what the client sent:
+
+```go
+func TestReport(t *testing.T) {
+    broker := mqtttest.NewBroker(t)
+
+    client, err := mqtt.New(mqtt.Config{Dial: broker.Dial})
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    err = client.Connect(t.Context())
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer client.Disconnect(context.Background())
+
+    report(t.Context(), client) // The code under test.
+
+    messages := broker.Conns()[0].Received[*packet.Publish]()
+    if len(messages) != 1 || messages[0].Topic != "home/door" {
+        t.Errorf("the broker got %v", messages)
+    }
+}
+```
+
+- `Conn.Send` sends a message to a subscriber, or any other packet of a broker.
+- `Broker.Answer` takes a function that refuses a client or a message, loses the connection or does not answer.
+- `Conn.Done` tells when the broker has read everything from a client that has disconnected. A test needs it for messages at QoS 0.
+- `Broker.Version` makes it a broker of one version, and `Broker.TLS` turns on TLS.
+- `Broker.Dial` connects in memory and works with `testing/synctest`. `Broker.Listen` opens a port for a program that takes an address.
+- `Broker.Serve` takes any other connection, such as one over WebSocket.
+
+The broker does not pass messages on, and it keeps no sessions.
+
 ## Packages
 
 | Package | Contents |
@@ -263,13 +300,14 @@ The client connects with 5.0. When the broker refuses that version, it connects 
 | [mqtt](https://pkg.go.dev/github.com/nicholas-fedor/mqtt-client) | The client |
 | [packet](https://pkg.go.dev/github.com/nicholas-fedor/mqtt-client/packet) | Every packet of both versions, read and written in both directions, with the rules for topics |
 | [filestore](https://pkg.go.dev/github.com/nicholas-fedor/mqtt-client/filestore) | Session state on disk |
+| [mqtttest](https://pkg.go.dev/github.com/nicholas-fedor/mqtt-client/mqtttest) | A broker for the tests of programs that use MQTT |
 | [websocket](https://pkg.go.dev/github.com/nicholas-fedor/mqtt-client/websocket) | Connections over WebSocket, in a module of its own |
 
-`packet` and `filestore` do not import the client. Use `packet` alone to build a test broker, a proxy or a protocol analyzer.
+`packet`, `filestore` and `mqtttest` do not import the client. Use `packet` alone to build a proxy or a protocol analyzer.
 
 ## Out of Scope
 
-- A broker
+- A broker, apart from the one for tests
 - MQTT 3.1 and MQTT-SN
 - Payload formats, such as Sparkplug
 

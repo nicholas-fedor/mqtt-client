@@ -6,7 +6,7 @@ package packet
 import (
 	"testing"
 
-	wire "github.com/nicholas-fedor/mqtt-client/internal/mqtttest"
+	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 )
 
 // connAckExchanges returns CONNACK packets and their bytes.

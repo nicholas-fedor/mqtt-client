@@ -94,11 +94,20 @@ linters:
           files:
             - "**/packet/*.go"
             - "**/filestore/*.go"
-            - "**/internal/mqtttest/*.go"
+            - "**/internal/wire/*.go"
             - "!$test"
           deny:
             - pkg: github.com/nicholas-fedor/mqtt-client
               desc: the leaves import nothing of the module, so a program that uses one links no client
+        # The broker for the tests of other programs. It works with every client, so it does not import this one.
+        test-broker:
+          list-mode: strict
+          files:
+            - "**/mqtttest/*.go"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/nicholas-fedor/mqtt-client/packet
         # Banned across the house style.
         house:
           list-mode: lax

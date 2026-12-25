@@ -76,14 +76,14 @@ The repository holds more than one Go module. The core module is at the root and
 
 ## Packages
 
-The public packages are `mqtt` at the root, `packet`, `filestore` and `websocket`. The [README](README.md#packages) lists them, and their package documentation describes them.
+The public packages are `mqtt` at the root, `packet`, `filestore`, `mqtttest` and `websocket`. The [README](README.md#packages) lists them, and their package documentation describes them.
 
 | Internal package | Role |
 | --- | --- |
 | `internal/session` | Holds the session state and hands out packet identifiers |
 | `internal/errtext` | Keeps the text of others in errors short and on one line |
 | `internal/interop` | Tests against brokers in containers |
-| `internal/mqtttest` | A scripted broker for tests, with its own field definitions |
+| `internal/wire` | A scripted broker for the tests of the client, with its own field definitions |
 
 ## Client Rules
 
@@ -97,7 +97,7 @@ An option that a connection cannot carry is an error. Never drop one silently.
 
 ### Dependencies
 
-Production code in the core module imports only the standard library and the module's own packages. The `websocket` module does not import the core module, so each can be updated on its own. Its part for browsers imports only the standard library. `packet` and `filestore` import nothing of the module. Tests may also import testify. depguard enforces these rules.
+Production code in the core module imports only the standard library and the module's own packages. The `websocket` module does not import the core module, so each can be updated on its own. Its part for browsers imports only the standard library. `packet` and `filestore` import nothing of the module, and `mqtttest` imports only `packet`. Tests may also import testify. depguard enforces these rules.
 
 ### Untrusted Input
 
@@ -138,10 +138,11 @@ Each production file has a white-box test file. A package can also have the othe
 | `<pkg>_fuzz_test.go` | Fuzz targets |
 | `<pkg>_benchmark_test.go` | Benchmarks of the paths that every message takes |
 | `<pkg>_example_test.go` | Examples of a public package's API |
+| `<pkg>_<topic>_example_test.go` | One example that the documentation shows as a whole file |
 
-- **Style:** tests are table-driven with `t.Run` and call `t.Parallel()` wherever it is safe. Every test, table and helper has a doc comment. testify's `require` makes fatal checks and `assert` the rest.
+- **Style:** tests are table-driven with `t.Run` and call `t.Parallel()` wherever it is safe. Every test, table and helper has a doc comment. testify's `require` makes fatal checks and `assert` the rest. Examples use only the standard library for their checks, so that a reader can copy them. Tests have no `Parameters:` and `Returns:` sections, and their struct literals set only the fields that matter.
 - **Requirements:** a test that proves a requirement names its number, such as `MQTT-3.1.2-20`, in its doc comment or in the name of the case.
-- **Bytes:** tests of the client compare the bytes on the connection with those of `internal/mqtttest`. It does not use `packet`, so a mistake in one shows up against the other.
+- **Bytes:** tests of the client compare the bytes on the connection with those of `internal/wire`. It does not use `packet`, so a mistake in one shows up against the other. `mqtttest` does use `packet`, so it is not for these tests.
 - **Time:** tests that depend on time use `testing/synctest`. Only the tests against brokers and those for browsers wait on the real clock.
 - **Fuzzing:** a crasher stays as a regression seed under the package's `testdata/fuzz/<FuzzName>/`.
 - **Network:** `go test` never leaves the machine. It skips the tests against brokers unless `MQTT_CLIENT_COMPOSE` is set.

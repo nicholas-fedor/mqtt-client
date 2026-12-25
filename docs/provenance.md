@@ -15,4 +15,5 @@ Each part of the client gets a row here in the change that adds it. The row name
 | Receiving | The specifications of MQTT 5.0 and 3.1.1. |
 | Reconnecting | The specifications of MQTT 5.0 and 3.1.1. Section 3.2.2.2 of 3.1.1 describes how a client gets rid of a session that it does not know. How Mosquitto saves sessions gave the rule to begin a lasting one without a clean start. |
 | [filestore](../filestore) | The documentation of `fsync`, `rename` and `flock` in the Linux manual pages, and that of `CreateFile` for Windows. |
+| [mqtttest](../mqtttest) | The specifications of MQTT 5.0 and 3.1.1. The documentation of net/http/httptest gave the tie to the test. |
 | [websocket](../websocket) | Section 6 of the specifications of MQTT 5.0 and 3.1.1, and the documentation of coder/websocket, which the module imports. The part for browsers was written from the WebSockets Standard. The tunnel through a proxy was written from RFC 6455 and RFC 9110. How net/http opens one for TLS showed which settings apply to it. |
