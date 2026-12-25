@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **websocket:** Accept Host and User-Agent fields in any spelling by @nicholas-fedor in [#35](https://github.com/nicholas-fedor/mqtt-client/pull/35)
 - **websocket:** Keep the broker URL from redirect targets by @nicholas-fedor in [#33](https://github.com/nicholas-fedor/mqtt-client/pull/33)
 - **websocket:** Keep the answer of a server out of errors by @nicholas-fedor in [#31](https://github.com/nicholas-fedor/mqtt-client/pull/31)
 - **websocket:** Report a proxy that refuses the tunnel for wss by @nicholas-fedor in [#29](https://github.com/nicholas-fedor/mqtt-client/pull/29)
