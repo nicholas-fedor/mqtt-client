@@ -15,6 +15,39 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestCheckHost proves that a Host field that is not a host is an error, which does not show the value.
+func TestCheckHost(t *testing.T) {
+	t.Parallel()
+
+	// Each case has the header of an application and the error.
+	for name, test := range map[string]struct {
+		// header is the header.
+		header http.Header
+		// want is the error. A valid header gets as far as the transport, which fails.
+		want error
+	}{
+		"no field":        {nil, errStub},
+		"empty":           {http.Header{"Host": {""}}, errStub},
+		"name with port":  {http.Header{"Host": {"broker.example.com:8083"}}, errStub},
+		"IPv6 with port":  {http.Header{"Host": {"[2001:db8::1]:8083"}}, errStub},
+		"not in ASCII":    {http.Header{"Host": {"bücher.example:8083"}}, errStub},
+		"unused spelling": {http.Header{"Host": {"broker.example.com"}, "host": {"hidden/mqtt"}}, errStub},
+		"scheme":          {http.Header{"Host": {"https://hidden.example.com"}}, errHeader},
+		"space":           {http.Header{"Host": {" hidden.example.com"}}, errHeader},
+		"not in Unicode":  {http.Header{"Host": {"hidden\xFF"}}, errHeader},
+		"small letters":   {http.Header{"host": {"hidden.example.com/mqtt"}}, errHeader},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			options := Options{Header: test.header, HTTPClient: &http.Client{Transport: failing{}}}
+			_, err := Dialer("ws://b", options)(t.Context(), "", "")
+			require.ErrorIs(t, err, test.want)
+			assert.NotContains(t, err.Error(), "hidden")
+		})
+	}
+}
+
 // TestRespell proves which fields get their usual spelling, and that the header of the application stays as it is.
 func TestRespell(t *testing.T) {
 	t.Parallel()

@@ -17,6 +17,7 @@ import (
 // The zero value works. In a browser it is the only one that does.
 type Options struct {
 	// Header holds fields for the HTTP request, such as a token. A Host field takes the place of the host in the URL.
+	// It can have a port, but no scheme and no path.
 	//
 	// A Proxy-Authorization field has one receiver. That is the proxy of the first request when the module opens a
 	// tunnel through it, and the server otherwise. After a redirect, a request to another receiver goes without it.
