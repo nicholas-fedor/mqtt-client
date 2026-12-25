@@ -16,7 +16,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -51,18 +50,6 @@ func (e ending) Read(buffer []byte) (int, error) {
 	}
 
 	return count, err
-}
-
-// askNobody makes an HTTP request that gets no connection.
-func askNobody(t *testing.T, ctx context.Context) {
-	t.Helper()
-
-	transport := &http.Transport{
-		DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, errStub },
-	}
-	request := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://example.com", nil)
-	_, err := transport.RoundTrip(request) //nolint:bodyclose // There is no answer.
-	require.ErrorIs(t, err, errStub)
 }
 
 // say returns a handler that sends a text as it is and closes the connection.
@@ -199,80 +186,6 @@ func TestDialerHidesTheAnswer(t *testing.T) {
 	}
 }
 
-// TestDialerHidesAnEarlyAnswer proves that no error quotes a server that answers before it has the whole request.
-func TestDialerHidesAnEarlyAnswer(t *testing.T) {
-	t.Parallel()
-
-	// Each function is what the dial function does before it connects.
-	for name, prepare := range map[string]func(t *testing.T, ctx context.Context){
-		"no own request":             func(*testing.T, context.Context) {},
-		"own request, no connection": askNobody,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				conn, far := net.Pipe()
-				defer func() { _ = far.Close() }()
-
-				// The server answers after one byte. The rest of the request then waits, with most of the long field.
-				go func() {
-					_, _ = io.ReadFull(far, make([]byte, 1))
-					_, _ = io.WriteString(far, "/?token=hidden\r\n")
-				}()
-
-				transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					prepare(t, ctx)
-
-					return conn, nil
-				}}
-				_, err := Dialer("ws://example.com", Options{
-					Header:     http.Header{"Cookie": {strings.Repeat("a", 1<<13)}},
-					HTTPClient: &http.Client{Transport: transport},
-				})(t.Context(), "", "")
-				require.ErrorIs(t, err, errAnswer)
-				assert.NotContains(t, err.Error(), "hidden")
-			})
-		})
-	}
-}
-
-// TestDialerHidesTheAnswerToARetry proves that no error quotes the answer to a request that the transport resends.
-func TestDialerHidesTheAnswerToARetry(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		// The connection of the first attempt stays idle. The server closes it when the request of the second one arrives.
-		handlers := make(chan http.HandlerFunc, 3)
-		handlers <- func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusNotFound) }
-		handlers <- say(t, "")
-		handlers <- say(t, "/?token=hidden\r\n")
-
-		transport := settings(t, httptest.NewTestServer(t, http.HandlerFunc(
-			func(writer http.ResponseWriter, request *http.Request) { (<-handlers)(writer, request) },
-		)), "")
-		transport.Proxy = nil
-
-		_, err := reach(t.Context(), "ws", transport)
-		require.ErrorContains(t, err, "404")
-
-		_, err = reach(t.Context(), "ws", transport)
-		require.ErrorIs(t, err, errAnswer)
-		assert.Empty(t, handlers)
-	})
-}
-
-// TestDialerOtherTransport proves that the error of a transport that is not an [*http.Transport] stays as it is, also
-// when it wraps one and quotes the answer.
-func TestDialerOtherTransport(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		client := httptest.NewTestServer(t, say(t, "quoted\r\n")).Client()
-		client.Transport = wrapping{client.Transport}
-
-		_, err := Dialer("ws://example.com", Options{HTTPClient: client})(t.Context(), "", "")
-		require.ErrorContains(t, err, "quoted")
-	})
-}
-
 // TestDialerKeepsTheReason proves that an attempt that ends in the middle of an answer still returns the reason.
 func TestDialerKeepsTheReason(t *testing.T) {
 	t.Parallel()
@@ -318,60 +231,6 @@ func TestDialerKeepsTheReason(t *testing.T) {
 				synctest.Wait()
 				test.end(cancel, conn)
 				require.ErrorIs(t, <-result, test.want)
-			})
-		})
-	}
-}
-
-// TestDialerOwnRequest proves that the errors of the functions for proxies and connections stay as they are when the
-// function has made an HTTP request of its own.
-func TestDialerOwnRequest(t *testing.T) {
-	t.Parallel()
-
-	// Each case has a transport with a function that makes a request and fails.
-	for name, test := range map[string]struct {
-		// scheme is that of the URL.
-		scheme string
-		// transport returns the transport.
-		transport func(ask func(ctx context.Context)) *http.Transport
-	}{
-		"dial": {"ws", func(ask func(context.Context)) *http.Transport {
-			return &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				ask(ctx)
-
-				return nil, errStub
-			}}
-		}},
-		"dial with TLS": {"wss", func(ask func(context.Context)) *http.Transport {
-			return &http.Transport{
-				Proxy: http.ProxyURL(nil),
-				DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					ask(ctx)
-
-					return nil, errStub
-				},
-			}
-		}},
-		"proxy": {"ws", func(ask func(context.Context)) *http.Transport {
-			return &http.Transport{Proxy: func(request *http.Request) (*url.URL, error) {
-				ask(request.Context())
-
-				return nil, errStub
-			}}
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				server := httptest.NewTestServer(t, http.NotFoundHandler())
-
-				_, err := reach(t.Context(), test.scheme, test.transport(func(ctx context.Context) {
-					request := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://example.com", nil)
-					response, err := server.Client().Transport.RoundTrip(request)
-					require.NoError(t, err)
-					require.NoError(t, response.Body.Close())
-				}))
-				require.ErrorIs(t, err, errStub)
 			})
 		})
 	}

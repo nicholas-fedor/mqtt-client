@@ -12,25 +12,11 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptrace"
 	"net/url"
 	"strings"
-	"sync/atomic"
 
 	"github.com/coder/websocket"
 )
-
-// traced is the context of a request with a trace. The trace is gone once the transport has asked for a connection. It
-// does not apply to HTTP requests that a dial function of the application makes with the context.
-type traced struct {
-	// Context is the context without the trace.
-	context.Context //nolint:containedctx // The type is a context itself.
-
-	// trace is the context with the trace.
-	trace context.Context //nolint:containedctx // The type is a context itself.
-	// asked is whether the transport has asked for a connection.
-	asked *atomic.Bool
-}
 
 // The errors that take the place of those that quote an answer.
 var (
@@ -43,21 +29,6 @@ var (
 		"server breaks the rules of the WebSocket handshake, or the HTTP transport wraps the connection",
 	)
 )
-
-// Value returns a value of the context.
-//
-// Parameters:
-//   - key: the key of the value.
-//
-// Returns:
-//   - any: the value, or nil.
-func (t *traced) Value(key any) any {
-	if t.asked.Load() {
-		return t.Context.Value(key)
-	}
-
-	return t.trace.Value(key)
-}
 
 // conceal replaces an error that can quote an answer, because a server can copy the URL into its answer.
 //
@@ -123,44 +94,6 @@ func describe(response *http.Response, failure error) error {
 		return &permanentError{err: failure}
 	default:
 		return failure
-	}
-}
-
-// exchange sends a request with a transport. Its error does not quote an answer that the transport cannot read.
-//
-// Parameters:
-//   - transport: the transport.
-//   - request: the request.
-//
-// Returns:
-//   - [*http.Response]: the answer. The caller has to close its body.
-//   - error: the reason why there is no answer, or nil.
-func exchange(transport *http.Transport, request *http.Request) (*http.Response, error) {
-	var asked, begun atomic.Bool
-
-	ctx := request.Context()
-	// The transport reads the trace before it asks for a connection. It keeps the trace for these two steps, also when
-	// it sends the request again. An answer to an earlier try says nothing about the error of the next one.
-	//
-	//nolint:exhaustruct_v5 // The other steps of a request do not matter here.
-	trace := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GetConn: func(string) {
-			asked.Store(true)
-			begun.Store(false)
-		},
-		GotFirstResponseByte: func() { begun.Store(true) },
-	})
-
-	//nolint:contextcheck // The context is that of the request.
-	response, err := transport.RoundTrip(request.WithContext(&traced{Context: ctx, trace: trace, asked: &asked}))
-
-	switch {
-	case err == nil:
-		return response, nil
-	case begun.Load():
-		return nil, conceal(ctx, err)
-	default:
-		return nil, err //nolint:wrapcheck // The HTTP client describes it.
 	}
 }
 
