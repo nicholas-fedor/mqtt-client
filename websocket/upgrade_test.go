@@ -285,3 +285,58 @@ func TestDialerRedirectAsAnswer(t *testing.T) {
 		assert.True(t, isPermanent(err))
 	})
 }
+
+// TestDialerRedirectReferer proves that the target of a redirect does not get the URL that led there, which can have a
+// token. A Referer field of the application stays as it is.
+func TestDialerRedirectReferer(t *testing.T) {
+	t.Parallel()
+
+	const own = "https://own.example.com"
+
+	// The field comes from the header, in either spelling and also empty, or from the check of the application. The target
+	// gets that value, or no field when the application sets none.
+	for name, test := range map[string]struct {
+		// header holds the fields of the application.
+		header http.Header
+		// check is the CheckRedirect function of the application, or nil.
+		check func(request *http.Request, via []*http.Request) error
+		// want holds the values that the target gets.
+		want []string
+	}{
+		"no field":                   {nil, nil, nil},
+		"own field":                  {http.Header{"Referer": {own}}, nil, []string{own}},
+		"own field in small letters": {http.Header{"referer": {own}}, nil, []string{own}},
+		"own empty field":            {http.Header{"Referer": {""}}, nil, []string{""}},
+		"own check": {nil, func(request *http.Request, _ []*http.Request) error {
+			// A field that the function gets would stay as another value.
+			request.Header.Add("Referer", own)
+
+			return nil
+		}, []string{own}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				fields := make(chan []string, 1)
+				server := httptest.NewTestServer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+					if request.Host == "example.com" {
+						http.Redirect(writer, request, "ws://other.example.com", http.StatusFound)
+
+						return
+					}
+
+					fields <- request.Header["Referer"]
+
+					http.NotFound(writer, request)
+				}))
+				client := server.Client()
+				client.CheckRedirect = test.check
+
+				options := Options{Header: test.header, HTTPClient: client}
+				_, err := Dialer("ws://example.com/?token=hidden", options)(t.Context(), "", "")
+				require.ErrorContains(t, err, "404")
+				assert.Equal(t, test.want, <-fields)
+			})
+		})
+	}
+}
