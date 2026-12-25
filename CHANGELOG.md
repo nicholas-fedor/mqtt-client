@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **websocket:** Refuse a Host field that is not a host by @nicholas-fedor in [#41](https://github.com/nicholas-fedor/mqtt-client/pull/41)
 - **websocket:** Accept Host and User-Agent fields in any spelling by @nicholas-fedor in [#35](https://github.com/nicholas-fedor/mqtt-client/pull/35)
 - **websocket:** Keep the broker URL from redirect targets by @nicholas-fedor in [#33](https://github.com/nicholas-fedor/mqtt-client/pull/33)
 - **websocket:** Keep the answer of a server out of errors by @nicholas-fedor in [#31](https://github.com/nicholas-fedor/mqtt-client/pull/31)
