@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -140,7 +141,8 @@ func (u *upgrade) RoundTrip(request *http.Request) (*http.Response, error) {
 //   - base: the client of the application, or nil for [http.DefaultClient]. It stays as it is.
 //
 // Returns:
-//   - [*http.Client]: the client. It does not follow a redirect that gives up TLS.
+//   - [*http.Client]: the client. It does not follow a redirect that gives up TLS. It follows any other without adding
+//     a Referer field.
 func (u *upgrade) client(base *http.Client) *http.Client {
 	client := *cmp.Or(base, http.DefaultClient)
 	follow := client.CheckRedirect
@@ -148,6 +150,14 @@ func (u *upgrade) client(base *http.Client) *http.Client {
 	u.transport = cmp.Or(client.Transport, http.DefaultTransport)
 	client.Transport = u
 	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		// The HTTP client puts the URL of the last request into the field, and that can have a token.
+		delete(request.Header, "Referer")
+
+		if own, ok := via[0].Header["Referer"]; ok {
+			// The application can change the values. A copy keeps that away from the next redirect.
+			request.Header["Referer"] = slices.Clone(own)
+		}
+
 		switch {
 		case via[len(via)-1].URL.Scheme == "https" && request.URL.Scheme != "https":
 			return &permanentError{err: errInsecure}
