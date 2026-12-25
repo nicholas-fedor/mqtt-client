@@ -14,10 +14,10 @@ import (
 	"net"
 	"net/http"
 	"slices"
-	"strings"
 	"sync/atomic"
 
 	"github.com/coder/websocket"
+	"golang.org/x/net/http/httpguts"
 )
 
 // upgrade makes the HTTP requests of one attempt to connect.
@@ -53,24 +53,19 @@ var (
 //   - error: an error that names a field that HTTP cannot carry, or nil. It does not hold the value, which can be a
 //     token.
 func checkOptions(options Options) error {
-	separates := func(char rune) bool {
-		return char <= ' ' || char > '~' || strings.ContainsRune(`"(),/:;<=>?@[\]{}`, char)
-	}
-	controls := func(char rune) bool { return char < ' ' && char != '\t' || char == '\x7F' }
-
 	for name, values := range options.Header {
-		if name == "" || strings.ContainsFunc(name, separates) {
+		if !httpguts.ValidHeaderFieldName(name) {
 			return fmt.Errorf("%w: name %q", errHeader, name)
 		}
 
 		for _, value := range values {
-			if strings.ContainsFunc(value, controls) {
+			if !httpguts.ValidHeaderFieldValue(value) {
 				return fmt.Errorf("%w: control character in the value of %s", errHeader, name)
 			}
 		}
 	}
 
-	return nil
+	return checkHost(options.Header)
 }
 
 // open connects to a broker.

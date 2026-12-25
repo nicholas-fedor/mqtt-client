@@ -26,6 +26,7 @@ These are the sources behind the client. [Provenance](provenance.md) says which 
 | Name | Source | Role |
 | --- | --- | --- |
 | coder/websocket | <https://github.com/coder/websocket> | Carries the connections of the `websocket` module |
+| golang.org/x/net/http/httpguts | <https://pkg.go.dev/golang.org/x/net/http/httpguts> | Tells which fields the HTTP client can send |
 | golang.org/x/net/idna | <https://pkg.go.dev/golang.org/x/net/idna> | Converts the name of a proxy to ASCII |
 | net/http | <https://github.com/golang/go/tree/master/src/net/http> | Which settings of a transport apply to a proxy |
 | net/http/httptest | <https://pkg.go.dev/net/http/httptest#NewTestServer> | How a server for a test belongs to that test and ends with it |
