@@ -14,7 +14,9 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
-// checkHost checks the Host field. The HTTP client would send an empty one instead of a value that is not a host.
+// checkHost checks the Host field.
+//
+// The HTTP client would send an empty one instead of a value that is not a host.
 //
 // Parameters:
 //   - header: the header, with the field in any spelling or without it.
