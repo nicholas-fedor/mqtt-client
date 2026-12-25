@@ -140,7 +140,7 @@ Each production file has a white-box test file. A package can also have the othe
 | `<pkg>_example_test.go` | Examples of a public package's API |
 | `<pkg>_<topic>_example_test.go` | One example that the documentation shows as a whole file |
 
-- **Style:** tests are table-driven with `t.Run` and call `t.Parallel()` wherever it is safe. Every test, table and helper has a doc comment. testify's `require` makes fatal checks and `assert` the rest.
+- **Style:** tests are table-driven with `t.Run` and call `t.Parallel()` wherever it is safe. Every test, table and helper has a doc comment. testify's `require` makes fatal checks and `assert` the rest. Examples use only the standard library for their checks, so that a reader can copy them. Tests have no `Parameters:` and `Returns:` sections, and their struct literals set only the fields that matter.
 - **Requirements:** a test that proves a requirement names its number, such as `MQTT-3.1.2-20`, in its doc comment or in the name of the case.
 - **Bytes:** tests of the client compare the bytes on the connection with those of `internal/wire`. It does not use `packet`, so a mistake in one shows up against the other. `mqtttest` does use `packet`, so it is not for these tests.
 - **Time:** tests that depend on time use `testing/synctest`. Only the tests against brokers and those for browsers wait on the real clock.

@@ -192,8 +192,15 @@ func (c *Conn) handshake() bool {
 // Returns:
 //   - packet.ReasonCode: the reason to refuse the client, or [packet.Success].
 func (c *Conn) judge(connect *packet.Connect) packet.ReasonCode {
+	_, err := packet.Append(nil, connect.Version, connect)
+	if err != nil {
+		c.broker.t.Errorf("mqtttest: the client broke a rule of the protocol: %v", err)
+	}
+
 	only := c.broker.Version
-	if only != 0 && only != connect.Version {
+
+	switch {
+	case only != 0 && only != connect.Version:
 		c.mu.Lock()
 		defer c.mu.Unlock()
 
@@ -201,21 +208,14 @@ func (c *Conn) judge(connect *packet.Connect) packet.ReasonCode {
 		c.version = packet.V311
 
 		return packet.UnsupportedProtocolVersion
-	}
-
-	_, err := packet.Append(nil, connect.Version, connect)
-	if err == nil {
+	case err == nil:
 		return packet.Success
-	}
-
-	c.broker.t.Errorf("mqtttest: the client broke a rule of the protocol: %v", err)
-
-	if connect.Version == packet.V311 {
+	case connect.Version == packet.V311:
 		// Every other mistake in a packet of 3.1.1 has stopped the reader.
 		return packet.ClientIdentifierNotValid
+	default:
+		return packet.CodeOf(err)
 	}
-
-	return packet.CodeOf(err)
 }
 
 // note records a packet of the client. A CONNECT packet also sets the version of the connection.

@@ -200,8 +200,11 @@ func TestConnRefuses(t *testing.T) {
 
 	name, none, id := wire.Data("MQTT"), wire.U16(0), wire.Data("id")
 	reply := wire.Properties(wire.Property(0x08, wire.Data("reply/#")))
+	lasting := wire.Packet(0x10, name, []byte{4, 0}, none, wire.Data(""))
+	will := wire.Packet(0x10, name, []byte{5, 0x06}, none, wire.Properties(), id, reply, wire.Data("a"), wire.Data(""))
 
-	// Each case has a CONNECT packet and the reason code of the refusal.
+	// Each case has a CONNECT packet and the reason code of the refusal. A broker of the other version refuses the
+	// version, but still reports the mistake.
 	for name, test := range map[string]struct {
 		// sent is the packet.
 		sent []byte
@@ -209,13 +212,20 @@ func TestConnRefuses(t *testing.T) {
 		code packet.ReasonCode
 		// version is the version of the packet.
 		version packet.Version
+		// only is the version of the broker, or 0 for both.
+		only packet.Version
 	}{
 		"lasting session without an identifier [MQTT-3.1.3-7, MQTT-3.1.3-8]": {
-			wire.Packet(0x10, name, []byte{4, 0}, none, wire.Data("")), packet.ClientIdentifierNotValid, packet.V311,
+			lasting, packet.ClientIdentifierNotValid, packet.V311, 0,
+		},
+		"lasting session without an identifier, broker of 5.0": {
+			lasting, packet.UnsupportedProtocolVersion, packet.V311, packet.V5,
 		},
 		"will with a wildcard in its Response Topic [MQTT-3.3.2-14]": {
-			wire.Packet(0x10, name, []byte{5, 0x06}, none, wire.Properties(), id, reply, wire.Data("a"), wire.Data("")),
-			packet.MalformedPacket, packet.V5,
+			will, packet.MalformedPacket, packet.V5, 0,
+		},
+		"will with a wildcard in its Response Topic, broker of 3.1.1": {
+			will, packet.UnsupportedProtocolVersion, packet.V5, packet.V311,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -223,6 +233,7 @@ func TestConnRefuses(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				notes := record(t)
 				broker := NewBroker(notes)
+				broker.Version = test.only
 				broker.Answer = func(*Conn, packet.Packet) { assert.Fail(t, "the test has to answer the client") }
 
 				client := join(t, broker, test.version)
