@@ -16,7 +16,7 @@ import (
 
 	"github.com/nicholas-fedor/mqtt-client"
 	"github.com/nicholas-fedor/mqtt-client/filestore"
-	wire "github.com/nicholas-fedor/mqtt-client/internal/mqtttest"
+	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 

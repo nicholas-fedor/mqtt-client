@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/nicholas-fedor/mqtt-client/filestore"
-	wire "github.com/nicholas-fedor/mqtt-client/internal/mqtttest"
+	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 )
 
 // The store of the module is one that the client can use.

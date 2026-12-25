@@ -6,7 +6,7 @@ package packet
 import (
 	"testing"
 
-	wire "github.com/nicholas-fedor/mqtt-client/internal/mqtttest"
+	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 )
 
 // ackExchanges returns the four packets that acknowledge a message and their bytes.

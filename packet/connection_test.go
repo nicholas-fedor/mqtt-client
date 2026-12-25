@@ -6,7 +6,7 @@ package packet
 import (
 	"testing"
 
-	wire "github.com/nicholas-fedor/mqtt-client/internal/mqtttest"
+	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 )
 
 // connectionExchanges returns PINGREQ, PINGRESP, DISCONNECT and AUTH packets and their bytes.

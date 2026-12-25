@@ -51,6 +51,10 @@ This document explains how the client is built and why.
   - [One Journal](#one-journal)
   - [Torn Writes and Damage](#torn-writes-and-damage)
   - [One Program at a Time](#one-program-at-a-time)
+- [Test Broker](#test-broker)
+  - [Tied to a Test](#tied-to-a-test)
+  - [A Script Instead of a Broker](#a-script-instead-of-a-broker)
+  - [Reading and Writing Apart](#reading-and-writing-apart)
 
 ## Principles
 
@@ -376,3 +380,41 @@ Checksums start from a random value that each file has of its own. The remains o
 ### One Program at a Time
 
 Two programs with one session would use the same packet identifiers for different messages. The store locks its directory for as long as it is open. The operating system releases the lock when the program ends, however it ends.
+
+## Test Broker
+
+### Tied to a Test
+
+The [mqtttest](../mqtttest) package follows `httptest.NewTestServer`, which takes the test. The broker can then clean up after itself, and it can fail the test. It does so when the client sends a packet that breaks a rule of the protocol, and when the test sends one. Without this, both would only show as a client that waits for an answer. The reason for a failed handshake of TLS goes into the log of the test, because TLS does not tell it to the client.
+
+The [packet](../packet) package serves both sides, so it does not know which side a packet comes from. The broker does, and it checks the rules for one side itself. An example is a Subscription Identifier, which only a broker can send with a message.
+
+The reader of `packet` also tolerates [a few mistakes](#strict-writing-and-tolerant-reading), because a client has to put up with a faulty server. A client under test gets no such tolerance. The broker writes each packet again and reports what `packet` refuses to write.
+
+At the end of the test the broker closes every connection and waits for its goroutines. None of them can then report to a test that is over, and a bubble of `testing/synctest` can end.
+
+### A Script Instead of a Broker
+
+The broker does not pass messages on, and it keeps no sessions. A test of a program asks what the program sends and how it reacts. For that the test has to control each answer, and a broker that decides for itself would be in the way. The usual answers accept everything, so a test only writes the one that it is about.
+
+`Conn.Send` sends both answers and messages, so there is one way to reach a client. A function that returns the answers would need a second way for the messages.
+
+A broker that speaks only one version refuses the other one in the format of 3.1.1. This is how Mosquitto refuses a version.
+
+`Conns` lists a connection once the broker has let its client in. A client that speaks both versions tries 5.0 first, so a broker of 3.1.1 refuses its first connection. If that one were in the list, the test would look at the wrong one. A connection that has only been opened is not in the list either, because nobody can tell yet whether the broker will refuse it.
+
+The package does not import the client, so it works with any other one. The tests of this client do not use it. It reads and writes with `packet`, as the client does, so a mistake there would be on both sides and stay hidden. These tests compare bytes instead.
+
+### Reading and Writing Apart
+
+A connection in memory has no buffer, so a write waits for the other side to read. A broker that writes an answer before it reads on could wait for a client that is writing itself. One goroutine therefore reads and another one writes. What waits to be written has no limit, so a test can send without thinking about when the client reads.
+
+The queue of the writer lies below TLS, because TLS also writes on its own. A client with a certificate can send its CONNECT packet while the broker still writes a session ticket, or the alert that refuses the certificate.
+
+`Conn.Close` lets the writer finish first. A test can then answer a packet and lose the connection right after it, and the client always gets the answer. The end of the test does not wait for a client to read, and drops what is left.
+
+TCP needs one more step. It resets a connection that is closed while the client still sends, and the client then loses what it has not read. The broker therefore ends only its own direction at first. The client sees the end and closes the connection, and then the broker does too. A connection over WebSocket cannot end in one direction, so a client that is still sending can lose the end of a large packet there.
+
+When a write fails, the client has gone. Packets that it sent before can still be there to read. A failed write therefore does not close the connection, and the reader goes on until there is nothing more.
+
+After the last packet of a client the reader discards what follows. A client can still write then, for example because TLS says goodbye at the end. Over a connection without a buffer, it would otherwise wait for a broker that no longer reads.
