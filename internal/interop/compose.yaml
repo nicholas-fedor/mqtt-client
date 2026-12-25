@@ -11,7 +11,7 @@ services:
       - ./testdata/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
 
   emqx:
-    image: emqx/emqx:6.3.3@sha256:54778dba62a5cbcb03ca381c9bceb3d8a87cab9e3da155ed3607d994454df900
+    image: emqx/emqx:6.3.4@sha256:3822631a3805bff8ce84ef14ff8191c49032182efaf8b0ec254ba4128d94dcd1
     ports:
       - 127.0.0.1:18841:1883
       - 127.0.0.1:18842:8083
