@@ -6,17 +6,48 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
       - "*/v[0-9]+.[0-9]+.[0-9]+" # A nested module, such as websocket/v0.1.0
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "A tag that passed its tests but has no GitHub release, such as v0.1.0 or websocket/v0.1.0"
+        required: true
+        type: string
 
 permissions:
   contents: read # Set default read-only permissions
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.version || github.ref_name }}
   cancel-in-progress: false
 
+env:
+  TAG: ${{ inputs.version || github.ref_name }}
+  # Semantic Versioning allows no leading zeros. A prerelease does not match.
+  VERSION_PATTERN: v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)
+
 jobs:
+  validate-tag:
+    name: Validate Release Tag
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Harden the Runner (Step Security)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Require a Release Tag of a Public Module
+        run: |
+          if [[ ! "$TAG" =~ ^(websocket/)?$VERSION_PATTERN$ ]]; then
+            echo "::error::'$TAG' is not a tag such as v0.1.0 or websocket/v0.1.0."
+            exit 1
+          fi
+          echo "Releasing $TAG"
+
   test:
     name: Run Tests
+    needs: [validate-tag]
+    if: github.event_name == 'push' # A manual start is for a tag that already passed them
     uses: ./.github/workflows/test.yaml # zizmor: ignore[self-repository] actionlint rejects $/ until rhysd/actionlint#711
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -25,6 +56,8 @@ jobs:
 
   test-brokers:
     name: Run Tests Against Brokers
+    needs: [validate-tag]
+    if: github.event_name == 'push'
     uses: ./.github/workflows/test-brokers.yaml # zizmor: ignore[self-repository] actionlint rejects $/ until rhysd/actionlint#711
     permissions:
       contents: read # For code checkout
@@ -35,3 +68,62 @@ jobs:
     permissions:
       contents: read # For the called workflow's default
     uses: ./.github/workflows/update-go-docs.yaml # zizmor: ignore[self-repository] actionlint rejects $/ until rhysd/actionlint#711
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [validate-tag, test, test-brokers]
+    if: ${{ !failure() && !cancelled() }} # Runs when the tests are skipped, but not when they fail
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # For creating the release
+    steps:
+      - name: Harden the Runner (Step Security)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # The notes need every tag and the commits between them
+          persist-credentials: false
+
+      # The tag of a nested module starts with its directory. A tag of the core module has no prefix.
+      - name: Find the Commits of the Release
+        id: release
+        run: |
+          commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          directory="${TAG%v*}"
+          pattern="^${directory}$VERSION_PATTERN$"
+          # The first release of a module has no previous one.
+          previous=$(git tag --merged "$commit^" | grep -E "$pattern" | sort -V | tail -n 1)
+          {
+            echo "date=$(git show --no-patch --format=%ct "$commit")"
+            echo "paths=${directory}**"
+            echo "pattern=$pattern"
+            echo "range=${previous:+$previous..}$commit" # git-cliff takes a single revision only as a SHA
+          } >> "$GITHUB_OUTPUT"
+
+      # git-cliff does not find a tag on a commit outside the included paths, so it gets the tag, the range and the date.
+      - name: Generate Release Notes
+        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
+        env:
+          OUTPUT: release-notes.md
+          GIT_CLIFF_TAG: ${{ env.TAG }}
+          GIT_CLIFF_TAG_PATTERN: ${{ steps.release.outputs.pattern }}
+          GIT_CLIFF_INCLUDE_PATH: ${{ steps.release.outputs.paths }}
+          RELEASE_DATE: ${{ steps.release.outputs.date }}
+        with:
+          args: --strip all ${{ steps.release.outputs.range }}
+
+      - name: Create Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # GitHub marks a new release as the latest by default, even one for an older version or a nested module.
+        run: |
+          highest=$(git tag | grep -E "^$VERSION_PATTERN$" | sort -V | tail -n 1)
+          latest=false
+          if [[ "$TAG" == "$highest" ]]; then
+            latest=true
+          fi
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file release-notes.md --latest="$latest"
