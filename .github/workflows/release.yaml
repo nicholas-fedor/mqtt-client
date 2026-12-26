@@ -22,6 +22,8 @@ concurrency:
 
 env:
   TAG: ${{ inputs.version || github.ref_name }}
+  # Semantic Versioning allows no leading zeros. A prerelease does not match.
+  VERSION_PATTERN: v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)
 
 jobs:
   validate-tag:
@@ -36,7 +38,7 @@ jobs:
 
       - name: Require a Release Tag of a Public Module
         run: |
-          if [[ ! "$TAG" =~ ^(websocket/)?v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ ! "$TAG" =~ ^(websocket/)?$VERSION_PATTERN$ ]]; then
             echo "::error::'$TAG' is not a tag such as v0.1.0 or websocket/v0.1.0."
             exit 1
           fi
@@ -92,12 +94,13 @@ jobs:
         run: |
           commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
           directory="${TAG%v*}"
-          # The first release of a module has no previous one. A prerelease, such as v1.0.0-rc.1, does not count as one.
-          previous=$(git describe --tags --abbrev=0 --match "${directory}v*" --exclude "${directory}v*-*" "$commit^" || true)
+          pattern="^${directory}$VERSION_PATTERN$"
+          # The first release of a module has no previous one.
+          previous=$(git tag --merged "$commit^" | grep -E "$pattern" | sort -V | tail -n 1)
           {
             echo "date=$(git show --no-patch --format=%ct "$commit")"
             echo "paths=${directory}**"
-            echo "pattern=^${directory}v[0-9]+\.[0-9]+\.[0-9]+$"
+            echo "pattern=$pattern"
             echo "range=${previous:+$previous..}$commit" # git-cliff takes a single revision only as a SHA
           } >> "$GITHUB_OUTPUT"
 
@@ -118,7 +121,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # GitHub marks a new release as the latest by default, even one for an older version or a nested module.
         run: |
-          highest=$(git tag | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          highest=$(git tag | grep -E "^$VERSION_PATTERN$" | sort -V | tail -n 1)
           latest=false
           if [[ "$TAG" == "$highest" ]]; then
             latest=true
