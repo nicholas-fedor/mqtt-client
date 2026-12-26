@@ -225,7 +225,9 @@ Each finds the module's latest release tag on origin and asks before it tags the
 - The commit already has a release tag of the module.
 - The version is v2 or higher, and the module path does not end in it.
 
-The Release workflow runs every test, including those against brokers. Then it asks the Go module proxy and pkg.go.dev for the new version.
+The Release workflow checks the tag and runs every test, including those against brokers. Then it asks the Go module proxy and pkg.go.dev for the new version. It also publishes a GitHub release. The notes for the core module are its section of the changelog. Those for a nested module list the commits that changed its directory.
+
+A published release locks its tag, so a mistake needs a new version. If a tag passed its tests but has no GitHub release, start the Release workflow by hand with that tag. It then skips the tests and only publishes the release.
 
 On every push to `main` and for every release of the core module, the Update Changelog workflow opens a pull request with the changelog that git-cliff writes from the commits. The changelog has a section for each release of the core module. An entry with a scope, such as `websocket`, names it.
 
