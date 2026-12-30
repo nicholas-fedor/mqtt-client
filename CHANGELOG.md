@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Move turn and sequence to internal/order by @nicholas-fedor in [#52](https://github.com/nicholas-fedor/mqtt-client/pull/52)
+
 ### Chores
 
 - **deps:** Update peter-evans/create-pull-request action to v8.1.5 by @renovate[bot] in [#50](https://github.com/nicholas-fedor/mqtt-client/pull/50)
