@@ -58,6 +58,28 @@ func TestStatusError(t *testing.T) {
 	}
 }
 
+// TestCloseError proves the text of an end by the server, and that the error of the library stays.
+func TestCloseError(t *testing.T) {
+	t.Parallel()
+
+	// The cases hold the error of the library, and the text. A browser has no such error.
+	for name, test := range map[string]struct {
+		err  error
+		text string
+	}{
+		"in a browser":     {nil, `server closed the connection with status 1008 and reason "no\n\"entry\""`},
+		"with the library": {errStub, "stub"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			failure := &CloseError{Code: 1008, Reason: "no\n\"entry\"", err: test.err}
+			require.EqualError(t, failure, test.text)
+			require.ErrorIs(t, failure.Unwrap(), test.err)
+		})
+	}
+}
+
 // TestPermanentError proves that a permanent error tells what is wrong.
 func TestPermanentError(t *testing.T) {
 	t.Parallel()

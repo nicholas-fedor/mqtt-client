@@ -14,7 +14,6 @@ import (
 	"net"
 	"net/http"
 	"slices"
-	"sync/atomic"
 
 	"github.com/coder/websocket"
 	"golang.org/x/net/http/httpguts"
@@ -99,7 +98,7 @@ func open(ctx context.Context, address string, options Options) (net.Conn, error
 		context.Background(), opened, websocket.MessageBinary,
 	)
 
-	return &conn{Conn: stream, network: upgrade.network, closed: atomic.Bool{}}, nil
+	return newConn(stream, upgrade.network), nil
 }
 
 // RoundTrip carries out a request, and notes the network connection when the server agrees to WebSocket.

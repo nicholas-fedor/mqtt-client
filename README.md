@@ -243,6 +243,7 @@ client, err := mqtt.New(mqtt.Config{
 - `Options.HTTPClient` holds the settings for TLS and a proxy. Leave `TLS` in the configuration empty.
 - An HTTP proxy has to allow a tunnel to the port of the broker, also for `ws`. Some proxies allow only port 443.
 - `Options.Header` adds fields to the HTTP request, such as a token.
+- `CloseError` has the status code and the reason of a server that closes the connection because of an error.
 
 A program for a browser, built with `GOOS=js GOARCH=wasm`, reaches a broker only this way. The module then uses the WebSocket object of the browser:
 

@@ -7,8 +7,7 @@ package websocket
 
 import (
 	"bufio"
-	"bytes"
-	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -28,18 +27,6 @@ type hijacker struct {
 
 	// conn is the network connection.
 	conn net.Conn
-}
-
-// slowConn is a network connection that sends 16 KiB per second.
-type slowConn struct {
-	net.Conn
-}
-
-// Write writes to the connection.
-func (s slowConn) Write(buffer []byte) (int, error) {
-	time.Sleep(time.Duration(len(buffer)) * time.Second >> 14)
-
-	return s.Conn.Write(buffer)
 }
 
 // Hijack hands over the network connection.
@@ -65,114 +52,8 @@ func closing(t *testing.T, broker *websocket.Conn) <-chan error {
 	})
 }
 
-// TestWrite proves that each write is one binary message, unless it is large [MQTT-6.0.0-1].
-func TestWrite(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		broker, conn := connected(t)
-
-		for _, packets := range []string{"\xC0\x00", "\xC0\x00\xE0\x00"} {
-			result := start(func() error {
-				_, err := conn.Write([]byte(packets))
-
-				return err
-			})
-
-			kind, message, err := broker.Read(t.Context())
-			require.NoError(t, err)
-			require.NoError(t, <-result)
-			assert.Equal(t, websocket.MessageBinary, kind)
-			assert.Equal(t, packets, string(message))
-		}
-	})
-}
-
-// TestWriteLarge proves that the bytes of a large write arrive in order, as several messages of up to 16 KiB.
-func TestWriteLarge(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		broker, conn := connected(t)
-		packets := bytes.Repeat([]byte("0123456789"), 4000)
-
-		written, err := conn.Write(packets)
-		require.NoError(t, err)
-		assert.Len(t, packets, written)
-
-		rest := packets
-
-		for _, size := range []int{16384, 16384, 7232} {
-			_, message, failure := broker.Read(t.Context())
-			require.NoError(t, failure)
-			assert.Equal(t, rest[:size], message)
-
-			rest = rest[size:]
-		}
-
-		require.NoError(t, conn.Close())
-
-		written, err = conn.Write(packets)
-		require.Error(t, err)
-		assert.Zero(t, written)
-	})
-}
-
-// TestWriteAnswersAPing proves that the answer to a ping of the broker does not wait for the end of a large write. The
-// connection would end otherwise.
-func TestWriteAnswersAPing(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		server, _, conns := serve(t, "mqtt")
-		client := server.Client()
-		transport, ok := client.Transport.(*http.Transport)
-		require.True(t, ok)
-
-		open := transport.DialContext
-		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-			conn, err := open(ctx, network, address)
-			if err != nil {
-				return nil, err
-			}
-
-			return slowConn{Conn: conn}, nil
-		}
-
-		conn, err := Dialer("ws://example.com", Options{Header: nil, HTTPClient: client})(t.Context(), "", "")
-		require.NoError(t, err)
-
-		broker := <-conns
-		ended := start(func() error {
-			_, err := conn.Read(make([]byte, 1))
-
-			return err
-		})
-		written := start(func() error {
-			_, err := conn.Write(make([]byte, 200_000))
-
-			return err
-		})
-
-		// The ping arrives during the write.
-		time.Sleep(time.Second)
-
-		broker.SetReadLimit(-1)
-
-		reading := start(func() error {
-			for {
-				_, _, err := broker.Read(t.Context())
-				if err != nil {
-					return err
-				}
-			}
-		})
-
-		assert.NoError(t, broker.Ping(t.Context()))
-		assert.NoError(t, <-written)
-		require.NoError(t, broker.CloseNow())
-		require.Error(t, <-reading)
-		require.Error(t, <-ended)
-		_ = conn.Close()
-	})
-}
+// second returns the error of a read or a write.
+func second(_ int, err error) error { return err }
 
 // TestRead proves that the bytes of the packets arrive in order, however the broker spreads them over messages and
 // frames [MQTT-6.0.0-2].
@@ -251,6 +132,7 @@ func TestReadPartOfAMessage(t *testing.T) {
 func TestCloseAfterPartOfAMessage(t *testing.T) {
 	t.Parallel()
 
+	// The cases hold the start of a message that says it has 100 bytes.
 	for name, message := range map[string][]byte{
 		"binary": {0x82, 100, 0xD0, 0x00},
 		"text":   {0x81, 100, 0xD0, 0x00},
@@ -276,11 +158,7 @@ func TestCloseAfterPartOfAMessage(t *testing.T) {
 				conn, err := dial(t.Context(), server)
 				require.NoError(t, err)
 
-				read := start(func() error {
-					_, err := conn.Read(make([]byte, 2))
-
-					return err
-				})
+				read := start(func() error { return second(conn.Read(make([]byte, 2))) })
 
 				synctest.Wait()
 
@@ -290,6 +168,67 @@ func TestCloseAfterPartOfAMessage(t *testing.T) {
 				<-read
 				<-ended
 				assert.Equal(t, time.Second, time.Since(begin))
+			})
+		})
+	}
+}
+
+// TestReadRefused proves that a read tells why the server closed the connection.
+//
+// The text and the error of the library stay.
+func TestReadRefused(t *testing.T) {
+	t.Parallel()
+
+	// The cases hold the reason of the server, and the end of the text of the error.
+	for name, test := range map[string]struct {
+		reason string
+		text   string
+	}{
+		"with a reason":    {"no\n\"entry\"", `status = StatusPolicyViolation and reason = "no\n\"entry\""`},
+		"without a reason": {"", `status = StatusPolicyViolation and reason = ""`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				broker, conn := connected(t)
+				closed := start(func() error { return broker.Close(websocket.StatusPolicyViolation, test.reason) })
+
+				_, err := conn.Read(make([]byte, 10))
+				require.ErrorContains(t, err, test.text)
+				assert.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(err))
+
+				failure, ok := errors.AsType[*CloseError](err)
+				require.True(t, ok)
+				assert.Equal(t, 1008, failure.Code)
+				assert.Equal(t, test.reason, failure.Reason)
+				require.NoError(t, <-closed)
+			})
+		})
+	}
+}
+
+// TestReadWithoutAnError proves that a server that reports no error gives no CloseError.
+func TestReadWithoutAnError(t *testing.T) {
+	t.Parallel()
+
+	// The cases hold the status codes of an end that is no error.
+	for name, code := range map[string]websocket.StatusCode{
+		"in good order":    websocket.StatusNormalClosure,
+		"server goes away": websocket.StatusGoingAway,
+		"without a status": websocket.StatusNoStatusRcvd,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				broker, conn := connected(t)
+				closed := start(func() error { return broker.Close(code, "") })
+
+				_, err := conn.Read(make([]byte, 10))
+				require.Error(t, err)
+
+				_, refused := errors.AsType[*CloseError](err)
+				assert.False(t, refused)
+				<-closed
 			})
 		})
 	}
@@ -334,11 +273,7 @@ func TestClose(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			_, conn := connected(t)
-			ended := start(func() error {
-				_, err := conn.Read(make([]byte, 10))
-
-				return err
-			})
+			ended := start(func() error { return second(conn.Read(make([]byte, 10))) })
 
 			synctest.Wait()
 

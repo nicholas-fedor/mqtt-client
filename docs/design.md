@@ -144,7 +144,7 @@ The options that only 5.0 has still go into the CONNECT packet of 3.1.1. Writing
 
 One limit covers the whole attempt. That includes the credentials function, the TLS handshake and a second attempt with the other version. When it passes, the connection is closed, which ends any read or write. Deadlines on the connection would not do, because a connection from the dial function can lack them.
 
-A refusal by the broker returns at once with its reason code. A broker can refuse a client before it has read the whole CONNECT packet, and the write then fails. The client still reads the answer, for up to a second, because it says more than the failed write.
+A refusal by the broker returns at once with its reason code. A broker can refuse a client before it has read the whole CONNECT packet, and the write then fails. The client still reads the answer, for up to a second, because it says more than the failed write. The reason of a server that closes a WebSocket connection counts in the same way.
 
 A broker can accept the client at the moment when the client gives up. It would then publish the will of a client that never got to work. The client therefore sends a DISCONNECT packet before it closes, unless the broker does not have the CONNECT packet yet. Both versions allow that before the CONNACK packet. A broker that does not read gets a second for it.
 
@@ -195,6 +195,8 @@ A read returns at most 4 KiB. The library underneath fills the whole buffer firs
 A server that does not select the `mqtt` subprotocol speaks WebSocket for some other purpose. The specifications ask this of the server, and the client checks it before it sends a password there.
 
 WebSocket has a closing handshake of its own. The client closes a connection only when it is done with it, so it waits no longer than a second for the server. It then closes the network connection. A server that never sends the rest of a message could hold up a read for ever otherwise.
+
+A server that closes the connection because of an error sends a status code and a reason. The module returns them as a `CloseError`, so a program does not depend on the library underneath. The library refuses writes before the read that gets the reason returns. The client would then report a failed write and not the reason, for example after a message that is too large for the server. A write that fails therefore waits up to a second for that read. It never waits past its deadline.
 
 The connection starts as an HTTP request, and the server can redirect it. The client does not follow a redirect from TLS to a URL without it, because the password would then go over the network in the clear. The application can refuse other redirects. The next attempt would get the same one, so a refusal ends the attempts of `Connect`. It tries again when the error of the application says that it can pass. It also does so when the application could not decide, such as after a timeout. The errors of the request do not hold the URL, since that can have a token.
 

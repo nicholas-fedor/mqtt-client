@@ -31,6 +31,10 @@
 // Retry function of its configuration decides instead, and the default tries again. The client judges on its own
 // whether a certificate checks out.
 //
+// A server that closes the connection because of an error sends a status code and a reason. [errors.As] finds them as a
+// [*CloseError] in the errors of the client. The reason can repeat a password or a token, so remove it before you log
+// such an error.
+//
 // # Browsers
 //
 // A program that is built with GOOS=js and GOARCH=wasm uses the WebSocket object of the browser. Nothing else gets a

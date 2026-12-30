@@ -69,10 +69,10 @@ func Dial(
 	return secured, nil
 }
 
-// isBroken reports whether a TLS handshake failed because of the connection below it.
+// isBroken reports whether an error says only that the connection broke.
 //
 // Parameters:
-//   - failure: the error of the handshake.
+//   - failure: the error of the TLS handshake or of a read.
 //
 // Returns:
 //   - bool: true when it did. It is false when the client does not accept the broker, or the broker sent an alert.
@@ -80,7 +80,7 @@ func isBroken(failure error) bool {
 	_, network := errors.AsType[net.Error](failure)
 
 	broken := network || errors.Is(failure, io.EOF) || errors.Is(failure, io.ErrUnexpectedEOF) ||
-		errors.Is(failure, io.ErrClosedPipe)
+		errors.Is(failure, io.ErrClosedPipe) || errors.Is(failure, errHungUp)
 
 	return broken && !isMismatch(failure)
 }

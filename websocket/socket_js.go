@@ -32,14 +32,6 @@ type socket struct {
 	listeners []js.Func
 }
 
-// The status codes of WebSocket for a connection that ends without an error of the client.
-const (
-	statusNormal    = 1000
-	statusGoingAway = 1001
-	statusNone      = 1005
-	statusLost      = 1006
-)
-
 const (
 	// maxBacklog is how many bytes wait in the browser on a fast connection before a write waits too. A slow one begins
 	// to wait at 16 KiB, because a ping has to get past them before the broker seems to be gone.
@@ -57,8 +49,6 @@ var (
 	errBrowser = fmt.Errorf("%w in a browser", errors.ErrUnsupported)
 	// errUnopened reports a connection that does not come about. The browser hides the reason from programs.
 	errUnopened = errors.New("browser could not open the connection, and only its console says why")
-	// errRefused reports a server that ends the connection because of an error.
-	errRefused = errors.New("server closed the connection")
 	// errText reports a server that sends text, which MQTT does not allow.
 	errText = errors.New("server sent a text message")
 	// errUnread reports a client that does not keep up with the server.
@@ -234,11 +224,11 @@ func (s *socket) fill(pipe net.Conn) {
 // Parameters:
 //   - event: the CloseEvent.
 func (s *socket) finish(event js.Value) {
-	switch code := event.Get("code").Int(); code {
-	case statusNormal, statusGoingAway, statusNone, statusLost:
+	code := event.Get("code").Int()
+	if isOrderly(code) {
 		s.end(io.EOF)
-	default:
-		s.end(fmt.Errorf("%w with status %d and reason %q", errRefused, code, event.Get("reason")))
+	} else {
+		s.end(&CloseError{Code: code, Reason: event.Get("reason").String(), err: nil})
 	}
 
 	for _, listener := range s.listeners {
