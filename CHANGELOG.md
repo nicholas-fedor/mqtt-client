@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **deps:** Update nicholas-fedor/govulncheck-action action to v1.1.4 by @renovate[bot] in [#46](https://github.com/nicholas-fedor/mqtt-client/pull/46)
 - **release:** Publish a GitHub release for each tag by @nicholas-fedor in [#44](https://github.com/nicholas-fedor/mqtt-client/pull/44)
 
+### Fixed
+
+- Find the client identifier of a damaged session on a clean start by @nicholas-fedor in [#76](https://github.com/nicholas-fedor/mqtt-client/pull/76)
+
 ## [0.2.0] - 2026-12-25
 
 ### Added
