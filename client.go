@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -38,7 +39,7 @@ type Client struct {
 	// changed tells the calls that wait that a connection has begun or ended, or that nobody is busy.
 	changed *sync.Cond
 	// hooks calls the functions of the application.
-	hooks *sequence[func()]
+	hooks *order.Sequence[func()]
 	// ending counts the calls of EndSession that are under way.
 	ending int
 	// mu guards transport, ending and busy, and the end of life and stopped.
@@ -75,7 +76,7 @@ func New(config Config) (*Client, error) { //nolint:gocritic // The client keeps
 	stopped, settle := context.WithCancelCause(context.Background())
 	client := &Client{
 		life: life, finish: finish, stopped: stopped, settle: settle, config: &config, opener: nil, session: nil,
-		consumer: nil, transport: nil, changed: nil, hooks: newSequence(func(call func()) { call() }), ending: 0,
+		consumer: nil, transport: nil, changed: nil, hooks: order.NewSequence(func(call func()) { call() }), ending: 0,
 		mu: sync.Mutex{}, busy: false,
 	}
 
@@ -289,7 +290,7 @@ func (c *Client) lose(reason error) {
 	c.changed.Broadcast()
 
 	if c.config.OnDisconnect != nil {
-		c.hooks.add(func() { c.config.OnDisconnect(reason) })
+		c.hooks.Add(func() { c.config.OnDisconnect(reason) })
 	}
 }
 
@@ -313,7 +314,7 @@ func (c *Client) occupy() bool {
 //   - failure: the error.
 func (c *Client) report(failure error) {
 	if c.config.OnError != nil {
-		c.hooks.add(func() { c.config.OnError(failure) })
+		c.hooks.Add(func() { c.config.OnError(failure) })
 	}
 }
 
@@ -346,7 +347,7 @@ func (c *Client) use(opened *handshake) *transport {
 	c.changed.Broadcast()
 
 	if c.config.OnConnect != nil {
-		c.hooks.add(func() { c.config.OnConnect(transport.info) })
+		c.hooks.Add(func() { c.config.OnConnect(transport.info) })
 	}
 
 	if c.life.Err() != nil {
@@ -354,4 +355,23 @@ func (c *Client) use(opened *handshake) *transport {
 	}
 
 	return transport
+}
+
+// within returns a context that also ends with the life of a connection or a client.
+//
+// Parameters:
+//   - ctx: the context of a call.
+//   - life: the life. Its cause becomes the cause of the new context.
+//
+// Returns:
+//   - [context.Context]: the context.
+//   - func(): frees the context after the call.
+func within(ctx, life context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	stop := context.AfterFunc(life, func() { cancel(context.Cause(life)) })
+
+	return ctx, func() {
+		stop()
+		cancel(nil)
+	}
 }

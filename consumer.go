@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
+	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -29,7 +30,7 @@ type consumer struct {
 	// session holds the messages until they are acknowledged.
 	session *sharedSession
 	// queue holds the messages that wait for the handler.
-	queue *sequence[*Delivery]
+	queue *order.Sequence[*Delivery]
 	// report takes an error that no call returns.
 	report func(failure error)
 	// size is the memory that the messages in the queue take, in bytes.
@@ -70,7 +71,7 @@ func newConsumer(
 		size: atomic.Int64{}, dropped: atomic.Uint64{}, reportAt: atomic.Int64{}, start: time.Now(),
 	}
 
-	consumer.queue = newSequence(consumer.handle)
+	consumer.queue = order.NewSequence(consumer.handle)
 
 	return consumer
 }
@@ -155,7 +156,7 @@ func (c *consumer) receive(publish *packet.Publish) error {
 		c.drop(delivery, session.ErrFull)
 	default:
 		c.size.Add(int64(delivery.size))
-		c.queue.add(delivery)
+		c.queue.Add(delivery)
 	}
 
 	return nil

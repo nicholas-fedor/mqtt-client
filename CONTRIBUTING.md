@@ -82,6 +82,7 @@ The public packages are `mqtt` at the root, `packet`, `filestore`, `mqtttest` an
 | --- | --- |
 | `internal/session` | Holds the session state and hands out packet identifiers |
 | `internal/errtext` | Keeps the text of others in errors short and on one line |
+| `internal/order` | Lets callers and items go one at a time, in the order in which they come |
 | `internal/interop` | Tests against brokers in containers |
 | `internal/wire` | A scripted broker for the tests of the client, with its own field definitions |
 

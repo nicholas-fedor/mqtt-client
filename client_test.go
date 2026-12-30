@@ -265,3 +265,31 @@ func TestNewHidesThePassword(t *testing.T) {
 		assert.NotContains(t, text, fmt.Sprintf("%v", []byte("hunter2"))[1:15])
 	}
 }
+
+// TestWithin proves that a context ends with either of the two it is made from, with the cause of that
+// one, and that its release does not end the life.
+func TestWithin(t *testing.T) {
+	t.Parallel()
+
+	life, finish := context.WithCancelCause(t.Context())
+	call, cancel := context.WithCancelCause(t.Context())
+
+	ctx, release := within(call, life)
+	release()
+	<-ctx.Done()
+	require.NoError(t, life.Err())
+
+	ctx, release = within(call, life)
+	defer release()
+
+	cancel(errStub)
+	<-ctx.Done()
+	require.ErrorIs(t, context.Cause(ctx), errStub)
+
+	ctx, release = within(t.Context(), life)
+	defer release()
+
+	finish(ErrClosed)
+	<-ctx.Done()
+	assert.Equal(t, ErrClosed, context.Cause(ctx))
+}

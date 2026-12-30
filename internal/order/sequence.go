@@ -1,14 +1,14 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
-package mqtt
+package order
 
 import "sync"
 
-// sequence handles items one at a time and in order.
+// Sequence handles items one at a time and in order.
 //
 // The one that adds an item never waits. A goroutine runs only while there are items.
-type sequence[T any] struct {
+type Sequence[T any] struct {
 	// handle handles an item.
 	handle func(item T)
 	// waiting holds the items that nobody has started on.
@@ -19,22 +19,22 @@ type sequence[T any] struct {
 	running bool
 }
 
-// newSequence returns a sequence without items.
+// NewSequence returns a sequence without items.
 //
 // Parameters:
 //   - handle: handles an item. It can add others.
 //
 // Returns:
-//   - *sequence[T]: the sequence.
-func newSequence[T any](handle func(item T)) *sequence[T] {
-	return &sequence[T]{handle: handle, waiting: nil, mu: sync.Mutex{}, running: false}
+//   - *Sequence[T]: the sequence.
+func NewSequence[T any](handle func(item T)) *Sequence[T] {
+	return &Sequence[T]{handle: handle, waiting: nil, mu: sync.Mutex{}, running: false}
 }
 
-// add handles an item after those that were added before.
+// Add handles an item after those that were added before.
 //
 // Parameters:
 //   - item: the item.
-func (s *sequence[T]) add(item T) {
+func (s *Sequence[T]) Add(item T) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -52,7 +52,7 @@ func (s *sequence[T]) add(item T) {
 // Returns:
 //   - T: the item.
 //   - bool: false when there is none. The goroutine then has to end.
-func (s *sequence[T]) next() (T, bool) { //nolint:ireturn // T is the item.
+func (s *Sequence[T]) next() (T, bool) { //nolint:ireturn // T is the item.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -74,7 +74,7 @@ func (s *sequence[T]) next() (T, bool) { //nolint:ireturn // T is the item.
 }
 
 // run handles the items until none is left.
-func (s *sequence[T]) run() {
+func (s *Sequence[T]) run() {
 	for item, found := s.next(); found; item, found = s.next() {
 		s.handle(item)
 	}

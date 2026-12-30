@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
+	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -34,7 +35,7 @@ type exchanger struct {
 	// authenticator is the authenticator of the application.
 	authenticator Authenticator
 	// turn is taken during an exchange.
-	turn turn
+	turn order.Turn
 }
 
 // Reauthenticate authenticates the client again on the open connection, for example before a ticket
@@ -108,7 +109,7 @@ func (e *exchanger) answer(ctx context.Context, challenge *packet.Auth) (*packet
 // Returns:
 //   - error: the cause of the end of the context, or nil. The caller then has to end the exchange.
 func (e *exchanger) begin(ctx context.Context) error {
-	err := e.turn.take(ctx)
+	err := e.turn.Take(ctx)
 	if err != nil {
 		return fmt.Errorf("waiting for another authentication: %w", err)
 	}
@@ -134,7 +135,7 @@ func (e *exchanger) check(properties *packet.Properties) error {
 
 // end lets another exchange begin.
 func (e *exchanger) end() {
-	e.turn.pass()
+	e.turn.Pass()
 }
 
 // failure describes an error of the authenticator, or one that keeps its data from the broker.
