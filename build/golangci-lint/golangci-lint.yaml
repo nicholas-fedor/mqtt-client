@@ -57,6 +57,7 @@ linters:
             - $all
             - "!$test"
             - "!**/websocket/*.go"
+            - "!**/websocket/internal/**/*.go"
           allow:
             - $gostd
             - github.com/nicholas-fedor/mqtt-client
@@ -69,7 +70,16 @@ linters:
           allow:
             - $gostd
             - github.com/coder/websocket
+            - github.com/nicholas-fedor/mqtt-client/websocket/internal
             - golang.org/x/net/http/httpguts
+        # Its HTTP transport knows nothing of WebSocket.
+        proxy:
+          list-mode: strict
+          files:
+            - "**/websocket/internal/proxy/*.go"
+            - "!$test"
+          allow:
+            - $gostd
             - golang.org/x/net/idna
         # Its part for browsers uses the WebSocket object itself.
         browser:

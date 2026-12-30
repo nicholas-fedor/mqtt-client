@@ -7,10 +7,12 @@ package websocket
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"testing"
 	"testing/synctest"
@@ -47,6 +49,27 @@ func serve(t *testing.T, subprotocol string) (*httptest.Server, <-chan *http.Req
 // dial connects to a server.
 func dial(ctx context.Context, server *httptest.Server) (net.Conn, error) {
 	return Dialer("ws://example.com", Options{HTTPClient: server.Client()})(ctx, "", "")
+}
+
+// reach connects to a server. The scheme is ws, or wss for TLS.
+func reach(ctx context.Context, scheme string, transport *http.Transport) (net.Conn, error) {
+	return Dialer(scheme+"://example.com/mqtt", Options{HTTPClient: &http.Client{Transport: transport}})(ctx, "", "")
+}
+
+// settings returns a transport that uses a proxy.
+func settings(t *testing.T, proxy *httptest.Server, address string) *http.Transport {
+	t.Helper()
+
+	transport, ok := proxy.Client().Transport.(*http.Transport)
+	require.True(t, ok)
+
+	parsed, err := url.Parse(address)
+	require.NoError(t, err)
+
+	transport = transport.Clone()
+	transport.Proxy = http.ProxyURL(parsed)
+
+	return transport
 }
 
 // refuse returns a CheckRedirect function that returns an error, or nil to accept every redirect.
@@ -374,4 +397,42 @@ func TestDialerRedirectRefererPerTarget(t *testing.T) {
 		require.ErrorContains(t, err, "404")
 		assert.Equal(t, []string{"own", "changed", "own"}, fields)
 	})
+}
+
+// TestDialerTunnelRefused proves that the answer of a proxy decides whether another attempt follows, with TLS or
+// without, and that the error tells the proxy from the server.
+func TestDialerTunnelRefused(t *testing.T) {
+	t.Parallel()
+
+	for code, test := range map[int]struct {
+		// text is the end of the error.
+		text string
+		// permanent is whether the client gives up.
+		permanent bool
+	}{
+		http.StatusFound:             {"302 Found", true},
+		http.StatusProxyAuthRequired: {"407 Proxy Authentication Required", true},
+		http.StatusBadGateway:        {"502 Bad Gateway", false},
+	} {
+		t.Run(test.text, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				proxy := httptest.NewTestServer(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+					writer.WriteHeader(code)
+				}))
+
+				transport := settings(t, proxy, "http://proxy.example.com")
+
+				for _, scheme := range []string{"ws", "wss"} {
+					_, err := reach(t.Context(), scheme, transport)
+					require.EqualError(t, err, "HTTP request: proxy refused the tunnel: "+test.text)
+					assert.Equal(t, test.permanent, isPermanent(err))
+
+					answer, ok := errors.AsType[*StatusError](err)
+					require.True(t, ok)
+					assert.Equal(t, code, answer.Code)
+				}
+			})
+		})
+	}
 }

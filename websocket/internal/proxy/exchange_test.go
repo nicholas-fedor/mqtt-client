@@ -3,7 +3,7 @@
 
 //go:build !js
 
-package websocket
+package proxy
 
 import (
 	"bufio"
@@ -35,8 +35,8 @@ func askNobody(t *testing.T, ctx context.Context) {
 	require.ErrorIs(t, err, errStub)
 }
 
-// TestDialerHidesAnEarlyAnswer proves that no error quotes a server that answers before it has the whole request.
-func TestDialerHidesAnEarlyAnswer(t *testing.T) {
+// TestTransportHidesAnEarlyAnswer proves that no error quotes a server that answers before it has the whole request.
+func TestTransportHidesAnEarlyAnswer(t *testing.T) {
 	t.Parallel()
 
 	// Each function is what the dial function does before it connects.
@@ -61,10 +61,7 @@ func TestDialerHidesAnEarlyAnswer(t *testing.T) {
 
 					return conn, nil
 				}}
-				_, err := Dialer("ws://example.com", Options{
-					Header:     http.Header{"Cookie": {strings.Repeat("a", 1<<13)}},
-					HTTPClient: &http.Client{Transport: transport},
-				})(t.Context(), "", "")
+				_, err := reachWith(t.Context(), "ws", transport, http.Header{"Cookie": {strings.Repeat("a", 1<<13)}})
 				require.ErrorIs(t, err, errAnswer)
 				assert.NotContains(t, err.Error(), "hidden")
 			})
@@ -72,9 +69,9 @@ func TestDialerHidesAnEarlyAnswer(t *testing.T) {
 	}
 }
 
-// TestDialerInterimAnswer proves that the error of the application stays as it is when it refuses an interim answer.
+// TestTransportInterimAnswer proves that the error of the application stays as it is when it refuses an interim answer.
 // After one that it accepts, the error still does not quote the next answer.
-func TestDialerInterimAnswer(t *testing.T) {
+func TestTransportInterimAnswer(t *testing.T) {
 	t.Parallel()
 
 	// The key is what the hook of the application returns, and the value the error of the attempt.
@@ -97,8 +94,8 @@ func TestDialerInterimAnswer(t *testing.T) {
 	}
 }
 
-// TestDialerHidesTheAnswerToARetry proves that no error quotes the answer to a request that the transport resends.
-func TestDialerHidesTheAnswerToARetry(t *testing.T) {
+// TestTransportHidesTheAnswerToARetry proves that no error quotes the answer to a request that the transport resends.
+func TestTransportHidesTheAnswerToARetry(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		// The connection of the first attempt stays idle. The server closes it when the request of the second one arrives.
@@ -121,9 +118,9 @@ func TestDialerHidesTheAnswerToARetry(t *testing.T) {
 	})
 }
 
-// TestDialerRetryFails proves that the error of a dial stays as it is when the transport dials because an idle
+// TestTransportRetryFails proves that the error of a dial stays as it is when the transport dials because an idle
 // connection got a wrong answer.
-func TestDialerRetryFails(t *testing.T) {
+func TestTransportRetryFails(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		conn, far := net.Pipe()
@@ -164,9 +161,9 @@ func TestDialerRetryFails(t *testing.T) {
 	})
 }
 
-// TestDialerOwnRequest proves that the errors of the functions for proxies and connections stay as they are when the
+// TestTransportOwnRequest proves that the errors of the functions for proxies and connections stay as they are when the
 // function has made an HTTP request of its own.
-func TestDialerOwnRequest(t *testing.T) {
+func TestTransportOwnRequest(t *testing.T) {
 	t.Parallel()
 
 	// Each case has a transport with a function that makes a request and fails.

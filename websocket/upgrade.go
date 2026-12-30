@@ -18,6 +18,8 @@ import (
 
 	"github.com/coder/websocket"
 	"golang.org/x/net/http/httpguts"
+
+	"github.com/nicholas-fedor/mqtt-client/websocket/internal/proxy"
 )
 
 // upgrade makes the HTTP requests of one attempt to connect.
@@ -26,9 +28,6 @@ type upgrade struct {
 	transport http.RoundTripper
 	// network is the network connection of the server that agreed to WebSocket, or nil.
 	network io.Closer
-	// receiver is who gets a Proxy-Authorization field: the proxy of the first request, or the server when that has no
-	// tunnel. It is empty before the first request.
-	receiver role
 }
 
 // maxRequests is how many requests an attempt makes at most when servers redirect it.
@@ -79,12 +78,12 @@ func checkOptions(options Options) error {
 //   - [net.Conn]: the connection.
 //   - error: the reason why there is none, or nil. It does not hold the URL, which can have a token.
 func open(ctx context.Context, address string, options Options) (net.Conn, error) {
-	upgrade := &upgrade{transport: nil, network: nil, receiver: role{settings: nil, proxy: "", tunnel: false}}
+	upgrade := &upgrade{transport: nil, network: nil}
 
 	//nolint:bodyclose,exhaustruct_v5 // The library closes the body, and MQTT does not need its other options.
 	opened, response, err := websocket.Dial(ctx, address, &websocket.DialOptions{
 		HTTPClient: upgrade.client(options.HTTPClient), HTTPHeader: options.Header,
-		Host: respell(options.Header).Get("Host"), Subprotocols: []string{subprotocol},
+		Host: host(options.Header), Subprotocols: []string{subprotocol},
 	})
 	if err != nil {
 		return nil, describe(response, err)
@@ -112,9 +111,9 @@ func open(ctx context.Context, address string, options Options) (net.Conn, error
 //   - [*http.Response]: the answer of the server. It has no Location field with an invalid URL.
 //   - error: the reason why there is no answer, or nil.
 func (u *upgrade) RoundTrip(request *http.Request) (*http.Response, error) {
-	response, err := u.send(request)
+	response, err := u.transport.RoundTrip(request)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // The HTTP client describes it.
 	}
 
 	_, err = response.Location()
@@ -142,7 +141,9 @@ func (u *upgrade) client(base *http.Client) *http.Client {
 	client := *cmp.Or(base, http.DefaultClient)
 	follow := client.CheckRedirect
 
-	u.transport = cmp.Or(client.Transport, http.DefaultTransport)
+	u.transport = proxy.New(cmp.Or(client.Transport, http.DefaultTransport), func(code int) error {
+		return &StatusError{Code: code, proxy: true}
+	})
 	client.Transport = u
 	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
 		// The HTTP client puts the URL of the last request into the field, and that can have a token.

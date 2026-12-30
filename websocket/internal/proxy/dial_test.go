@@ -3,7 +3,7 @@
 
 //go:build !js
 
-package websocket
+package proxy
 
 import (
 	"context"
@@ -14,8 +14,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -24,59 +22,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// counted is a network connection that counts as open until it closes.
-type counted struct {
-	net.Conn
-
-	// closed runs at the first call of Close.
-	closed func()
-}
-
-// Close closes the connection.
-func (c *counted) Close() error {
-	c.closed()
-
-	return c.Conn.Close()
-}
-
-// count returns how many connections of a transport with a dial function are open.
-func count(transport *http.Transport) *atomic.Int32 {
-	open := new(atomic.Int32)
-	dial := transport.DialContext
-
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		conn, err := dial(ctx, network, address)
-		if err != nil {
-			return nil, err
-		}
-
-		open.Add(1)
-
-		return &counted{Conn: conn, closed: sync.OnceFunc(func() { open.Add(-1) })}, nil
-	}
-
-	return open
-}
-
-// settings returns a transport that uses a proxy.
-func settings(t *testing.T, proxy *httptest.Server, address string) *http.Transport {
-	t.Helper()
-
-	transport, ok := proxy.Client().Transport.(*http.Transport)
-	require.True(t, ok)
-
-	parsed, err := url.Parse(address)
-	require.NoError(t, err)
-
-	transport = transport.Clone()
-	transport.Proxy = http.ProxyURL(parsed)
-
-	return transport
-}
-
-// TestDialerTunnelAddress proves which address the client dials for the URL of a proxy. The transport has only the
+// TestTunnelAddress proves which address the client dials for the URL of a proxy. The transport has only the
 // older dial function.
-func TestDialerTunnelAddress(t *testing.T) {
+func TestTunnelAddress(t *testing.T) {
 	t.Parallel()
 
 	for name, test := range map[string]struct {
@@ -114,9 +62,9 @@ func TestDialerTunnelAddress(t *testing.T) {
 	}
 }
 
-// TestDialerTunnelOwnTLS proves that a function of the application that dials with TLS applies to a proxy with a URL of
+// TestTunnelOwnTLS proves that a function of the application that dials with TLS applies to a proxy with a URL of
 // the scheme https, and only to that. The server behind the proxy uses TLS too.
-func TestDialerTunnelOwnTLS(t *testing.T) {
+func TestTunnelOwnTLS(t *testing.T) {
 	t.Parallel()
 
 	keep := func(*http.Transport) {}
@@ -140,7 +88,7 @@ func TestDialerTunnelOwnTLS(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				server, _, conns := serve(t, "mqtt")
+				server, _, conns := serve(t)
 				handler, tunnels := relay(t, server)
 				transport := settings(t, httptest.NewTestServer(t, handler), test.scheme+"://proxy.example.com")
 				require.NotNil(t, transport.DialTLSContext)
@@ -156,11 +104,11 @@ func TestDialerTunnelOwnTLS(t *testing.T) {
 	}
 }
 
-// TestDialerTunnelSecureProxy proves that the settings for TLS apply to a proxy with a URL of the scheme https.
-func TestDialerTunnelSecureProxy(t *testing.T) {
+// TestTunnelSecureProxy proves that the settings for TLS apply to a proxy with a URL of the scheme https.
+func TestTunnelSecureProxy(t *testing.T) {
 	t.Parallel()
 
-	server, _, conns := serve(t, "mqtt")
+	server, _, conns := serve(t)
 	handler, tunnels := relay(t, server)
 	proxy := httptest.NewUnstartedServer(handler)
 	proxy.EnableHTTP2 = true
@@ -202,8 +150,8 @@ func TestDialerTunnelSecureProxy(t *testing.T) {
 	}
 }
 
-// TestDialerTunnelServerName proves which name the certificate of a proxy has to have.
-func TestDialerTunnelServerName(t *testing.T) {
+// TestTunnelServerName proves which name the certificate of a proxy has to have.
+func TestTunnelServerName(t *testing.T) {
 	t.Parallel()
 
 	for name, test := range map[string]struct {
@@ -246,8 +194,8 @@ func TestDialerTunnelServerName(t *testing.T) {
 	}
 }
 
-// TestDialerTunnelHandshakeTimeout proves that the limit of the application for a TLS handshake applies to a proxy.
-func TestDialerTunnelHandshakeTimeout(t *testing.T) {
+// TestTunnelHandshakeTimeout proves that the limit of the application for a TLS handshake applies to a proxy.
+func TestTunnelHandshakeTimeout(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		conn, proxy := net.Pipe()
@@ -261,7 +209,7 @@ func TestDialerTunnelHandshakeTimeout(t *testing.T) {
 		})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, time.Second, time.Since(begin))
-		assert.False(t, isPermanent(err))
+		assert.False(t, Decides(err))
 
 		_, err = io.Copy(io.Discard, proxy)
 		require.NoError(t, err)

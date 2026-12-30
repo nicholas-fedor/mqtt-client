@@ -3,7 +3,7 @@
 
 //go:build !js
 
-package websocket
+package proxy
 
 import (
 	"bufio"
@@ -24,6 +24,8 @@ type tunnel struct {
 	transport *http.Transport
 	// proxy is the URL of the proxy.
 	proxy *url.URL
+	// refusal returns the error for a proxy that refuses with a status code.
+	refusal func(code int) error
 	// credentials is the Proxy-Authorization field of the request, or empty.
 	credentials string
 }
@@ -53,7 +55,7 @@ func (t *tunnel) header(ctx context.Context, target string) (http.Header, error)
 		}
 	}
 
-	header := respell(added)
+	header := Respell(added)
 	if header == nil {
 		header = make(http.Header)
 	}
@@ -84,7 +86,7 @@ func (t *tunnel) header(ctx context.Context, target string) (http.Header, error)
 //
 // Returns:
 //   - [net.Conn]: the connection to the server.
-//   - error: a [*StatusError], an error of the connection to the proxy or one of the application's functions, or nil.
+//   - error: a refusal, an error of the connection to the proxy or one of the application's functions, or nil.
 func (t *tunnel) open(ctx context.Context, _, target string) (net.Conn, error) {
 	conn, err := t.connect(ctx)
 	if err != nil {
@@ -121,7 +123,7 @@ func (t *tunnel) open(ctx context.Context, _, target string) (net.Conn, error) {
 //   - target: the host and the port of the server.
 //
 // Returns:
-//   - error: a [*StatusError], an error of the connection or one of the application's functions, or nil.
+//   - error: a refusal, an error of the connection or one of the application's functions, or nil.
 func (t *tunnel) request(ctx context.Context, conn net.Conn, target string) error {
 	header, err := t.header(ctx, target)
 	if err != nil {
@@ -158,7 +160,7 @@ func (t *tunnel) request(ctx context.Context, conn net.Conn, target string) erro
 	}
 
 	if response.StatusCode >= http.StatusMultipleChoices {
-		return &StatusError{Code: response.StatusCode, proxy: true}
+		return t.refusal(response.StatusCode)
 	}
 
 	return nil

@@ -256,3 +256,16 @@ func TestDialerWithoutTLS(t *testing.T) {
 	_, ok := errors.AsType[*tls.CertificateVerificationError](err)
 	assert.True(t, ok, "error: %v", err)
 }
+
+// TestDialerOtherTransport proves that the error of a transport that is not an [*http.Transport] stays as it is, also
+// when it wraps one and quotes the answer.
+func TestDialerOtherTransport(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		client := httptest.NewTestServer(t, say(t, "quoted\r\n")).Client()
+		client.Transport = wrapping{client.Transport}
+
+		_, err := Dialer("ws://example.com", Options{HTTPClient: client})(t.Context(), "", "")
+		require.ErrorContains(t, err, "quoted")
+	})
+}
