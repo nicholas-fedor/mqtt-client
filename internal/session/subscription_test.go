@@ -18,7 +18,7 @@ func TestSubscribe(t *testing.T) {
 	t.Parallel()
 
 	rig := connected(t, func(*Terms) {})
-	request := rig.Subscribe(subscribeTo(0, "a", "b", "c"))
+	request := rig.subscribe(subscribeTo(0, "a", "b", "c"))
 
 	rig.expect(subscribeTo(1, "a", "b", "c"))
 	assert.False(t, isDone(request.Done()))
@@ -63,11 +63,11 @@ func TestUnsubscribe(t *testing.T) {
 			t.Parallel()
 
 			rig := connected(t, func(terms *Terms) { terms.Version = test.version })
-			rig.Subscribe(subscribeTo(0, "a", "b"))
+			rig.subscribe(subscribeTo(0, "a", "b"))
 			rig.next()
 			rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{0, 0}})
 
-			request := rig.Unsubscribe(&packet.Unsubscribe{Filters: []string{"a", "b"}})
+			request := rig.unsubscribe(&packet.Unsubscribe{Filters: []string{"a", "b"}})
 			rig.expect(&packet.Unsubscribe{Filters: []string{"a", "b"}, PacketID: 2})
 			rig.handle(&packet.UnsubAck{PacketID: 2, ReasonCodes: test.codes})
 			require.True(t, isDone(request.Done()))
@@ -88,8 +88,8 @@ func TestRenew(t *testing.T) {
 	identified := subscribeTo(0, "b")
 	identified.Properties = &packet.Properties{SubscriptionIdentifiers: []uint32{5}}
 
-	rig.Subscribe(identified)
-	rig.Subscribe(subscribeTo(0, "c", "a", "a"))
+	rig.subscribe(identified)
+	rig.subscribe(subscribeTo(0, "c", "a", "a"))
 	rig.next()
 	rig.handle(
 		&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{1}},
@@ -98,7 +98,7 @@ func TestRenew(t *testing.T) {
 	rig.next()
 
 	rig.publish("x", packet.AtMostOnce)
-	rig.Unsubscribe(&packet.Unsubscribe{Filters: []string{"c"}})
+	rig.unsubscribe(&packet.Unsubscribe{Filters: []string{"c"}})
 
 	rig.terms.Present = false
 	rig.reconnect()
@@ -156,7 +156,7 @@ func TestRenewUnsupported(t *testing.T) {
 	t.Parallel()
 
 	rig := connected(t, func(*Terms) {})
-	rig.Subscribe(subscribeTo(0, "a/+"))
+	rig.subscribe(subscribeTo(0, "a/+"))
 	rig.next()
 	rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{1}})
 
@@ -176,7 +176,7 @@ func TestRenewOvertaken(t *testing.T) {
 	t.Parallel()
 
 	rig := connected(t, func(*Terms) {})
-	rig.Subscribe(subscribeTo(0, "a"))
+	rig.subscribe(subscribeTo(0, "a"))
 	rig.next()
 	rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{1}})
 
@@ -185,7 +185,7 @@ func TestRenewOvertaken(t *testing.T) {
 
 	replaced := subscribeTo(0, "a")
 	replaced.Subscriptions[0].QoS = packet.ExactlyOnce
-	rig.Subscribe(replaced)
+	rig.subscribe(replaced)
 	assert.Len(t, rig.next(), 2)
 	rig.handle(&packet.SubAck{PacketID: 3, ReasonCodes: []packet.ReasonCode{2}})
 
@@ -210,16 +210,16 @@ func TestRenewInDoubt(t *testing.T) {
 	never.Subscriptions[0].RetainHandling = packet.DoNotSendRetained
 
 	rig := connected(t, func(*Terms) {})
-	rig.Subscribe(subscribeTo(0, "a"))
-	rig.Subscribe(never)
+	rig.subscribe(subscribeTo(0, "a"))
+	rig.subscribe(never)
 	rig.next()
 	rig.handle(
 		&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{1}},
 		&packet.SubAck{PacketID: 2, ReasonCodes: []packet.ReasonCode{1}},
 	)
-	rig.End(errStub)
-	rig.Doubt()
-	rig.Doubt()
+	rig.end(errStub)
+	rig.doubt()
+	rig.doubt()
 	rig.next()
 
 	next := rig.restart()
@@ -260,11 +260,11 @@ func TestRenewInDoubtFully(t *testing.T) {
 			t.Parallel()
 
 			rig := connected(t, func(*Terms) {})
-			rig.Subscribe(subscribeTo(0, "a"))
+			rig.subscribe(subscribeTo(0, "a"))
 			rig.next()
 			rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{1}})
-			rig.End(errStub)
-			rig.Doubt()
+			rig.end(errStub)
+			rig.doubt()
 
 			change(&rig.terms)
 			rig.begin()
@@ -282,7 +282,7 @@ func TestRenewStored(t *testing.T) {
 		terms.Lasting = false
 		terms.Present = false
 	})
-	rig.Subscribe(subscribeTo(0, "a"))
+	rig.subscribe(subscribeTo(0, "a"))
 	rig.next()
 	rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{1}})
 

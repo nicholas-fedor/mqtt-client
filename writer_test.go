@@ -183,7 +183,7 @@ func TestTransportWriteFailsWithADeadline(t *testing.T) {
 
 		broker.Send(disconnect(0x8E))
 		<-client.Done()
-		assertReason(t, packet.SessionTakenOver, client.session.lapse(ctx))
+		assertReason(t, packet.SessionTakenOver, client.session.Lapse(ctx))
 	})
 }
 
@@ -261,7 +261,7 @@ func TestTransportEndsWithTheSession(t *testing.T) {
 
 		// The writer finds the problem, since this does not come from the reader.
 		synctest.Wait()
-		require.ErrorIs(t, client.session.handle(&packet.PubRec{PacketID: 9}), ErrTooLarge)
+		require.ErrorIs(t, client.session.Handle(&packet.PubRec{PacketID: 9}), ErrTooLarge)
 		broker.Expect(disconnect(0x95))
 		broker.ExpectClose()
 		<-client.Done()

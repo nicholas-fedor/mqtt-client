@@ -18,16 +18,16 @@ func TestRequestAgain(t *testing.T) {
 	t.Parallel()
 
 	rig := connected(t, func(*Terms) {})
-	first := rig.Subscribe(subscribeTo(0, "a"))
-	abandoned := rig.Subscribe(subscribeTo(0, "b"))
+	first := rig.subscribe(subscribeTo(0, "a"))
+	abandoned := rig.subscribe(subscribeTo(0, "b"))
 
 	rig.expect(subscribeTo(1, "a"), subscribeTo(2, "b"))
 
-	never := rig.Subscribe(subscribeTo(0, "c"))
-	last := rig.Subscribe(subscribeTo(0, "d"))
+	never := rig.subscribe(subscribeTo(0, "c"))
+	last := rig.subscribe(subscribeTo(0, "d"))
 
-	rig.AbandonRequest(abandoned)
-	rig.AbandonRequest(never)
+	rig.abandonRequest(abandoned)
+	rig.abandonRequest(never)
 	rig.reconnect()
 	rig.expect(subscribeTo(3, "a"), subscribeTo(4, "d"))
 
@@ -44,10 +44,10 @@ func TestRequestAbandoned(t *testing.T) {
 	t.Parallel()
 
 	rig := connected(t, func(*Terms) {})
-	request := rig.Subscribe(subscribeTo(0, "a"))
+	request := rig.subscribe(subscribeTo(0, "a"))
 
 	rig.next()
-	rig.AbandonRequest(request)
+	rig.abandonRequest(request)
 	rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{0}})
 	rig.next()
 	assert.Contains(t, rig.records, "subscription/a")
@@ -58,10 +58,10 @@ func TestRequestAbandonedRefused(t *testing.T) {
 	t.Parallel()
 
 	rig := connected(t, func(*Terms) {})
-	request := rig.Subscribe(subscribeTo(0, "a"))
+	request := rig.subscribe(subscribeTo(0, "a"))
 
 	rig.next()
-	rig.AbandonRequest(request)
+	rig.abandonRequest(request)
 	rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{packet.NotAuthorized}})
 	require.Len(t, rig.reports, 1)
 	require.ErrorIs(t, rig.reports[0], errRefused)
@@ -107,9 +107,9 @@ func TestRequestRefused(t *testing.T) {
 			t.Parallel()
 
 			rig := connected(t, test.change)
-			refused := rig.Subscribe(test.subscribe)
+			refused := rig.subscribe(test.subscribe)
 
-			rig.Subscribe(subscribeTo(0, "$share"))
+			rig.subscribe(subscribeTo(0, "$share"))
 
 			packets := rig.next()
 			require.Len(t, packets, 1)

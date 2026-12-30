@@ -4,7 +4,10 @@
 package session
 
 import (
+	"context"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,128 +15,136 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// TestClear proves that a session can be forgotten with everything that is stored.
-func TestClear(t *testing.T) {
+// TestSessionRoom proves that calls wait for room in the queue in order, and what ends the wait.
+func TestSessionRoom(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		session := New(Hooks{}, 1, nil)
+		first, err := session.Publish(t.Context(), &packet.Publish{Topic: "a"})
+		require.NoError(t, err, "an empty queue takes a message of any size")
 
-	rig := connected(t, func(*Terms) {})
-	sent := rig.publish("a", packet.AtLeastOnce)
+		publish := func(ctx context.Context, topic string) <-chan error {
+			result := start(func() error {
+				_, err := session.Publish(ctx, &packet.Publish{Topic: topic})
 
-	rig.Subscribe(subscribeTo(0, "a"))
-	rig.next()
-	rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{0}})
-	rig.acknowledge(rig.receive(message("b", packet.ExactlyOnce, 1)))
-	rig.next()
-	assert.Equal(t, []string{"client", "delivery/1", "message/2", "subscription/a"}, keys(rig.records))
-	assert.Equal(t, "c", rig.ClientID())
+				return err
+			})
 
-	rig.End(errStub)
-	rig.Clear()
-	assertFailed(t, sent, ErrLost)
-	assert.Empty(t, rig.ClientID())
-	assert.True(t, rig.Ready())
-	assert.Empty(t, rig.next())
-	assert.Empty(t, rig.records)
+			synctest.Wait()
 
-	rig.terms.Present = false
-	rig.begin()
-	rig.expect()
+			return result
+		}
+
+		ctx, cancel := context.WithCancelCause(t.Context())
+		head := publish(ctx, "b")
+		waiting := publish(ctx, "c")
+		next := publish(t.Context(), "d")
+		last := publish(t.Context(), "e")
+
+		assert.Empty(t, head)
+		cancel(errStub)
+		require.ErrorIs(t, <-head, errStub, "it waits for room")
+		require.ErrorIs(t, <-waiting, errStub, "it waits for its turn")
+
+		require.ErrorIs(t, session.Abandon(first, errStub).Err, errStub)
+		synctest.Wait()
+		require.NoError(t, <-next)
+		assert.Empty(t, last)
+
+		session.Close(errRefused)
+		require.ErrorIs(t, <-last, errRefused)
+	})
 }
 
-// TestClearRenewal proves that a subscription that is being renewed is forgotten too.
-func TestClearRenewal(t *testing.T) {
+// TestSessionExpiryFromTheCall proves that the lifetime of a message goes on while its call waits
+// for room.
+func TestSessionExpiryFromTheCall(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		session := New(Hooks{}, 1, nil)
+		first, err := session.Publish(t.Context(), &packet.Publish{Topic: "a"})
+		require.NoError(t, err)
 
-	rig := connected(t, func(*Terms) {})
-	rig.Subscribe(subscribeTo(0, "a"))
-	rig.next()
-	rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{0}})
+		result := start(func() error {
+			message, failure := session.Publish(t.Context(), &packet.Publish{
+				Topic: "b", Properties: &packet.Properties{MessageExpiryInterval: new(uint32(1))},
+			})
+			if failure != nil {
+				return failure
+			}
 
-	rig.terms.Present = false
-	rig.reconnect()
-	rig.End(errStub)
-	rig.Clear()
-	rig.begin()
-	rig.expect()
-	assert.Equal(t, []string{"client"}, keys(rig.records))
+			<-message.Done()
+
+			return message.Outcome().Err
+		})
+
+		time.Sleep(2 * time.Second)
+		session.Abandon(first, errStub)
+		synctest.Wait()
+		session.Begin(Terms{Version: packet.V5, SendMaximum: 1})
+
+		batch, err := session.Next(nil)
+		require.NoError(t, err)
+		assert.Empty(t, batch)
+		require.ErrorIs(t, <-result, ErrExpired)
+	})
 }
 
-// TestNotLasting proves that the stored session goes when the broker keeps it no longer than the
-// connection.
-func TestNotLasting(t *testing.T) {
+// TestSessionWakes proves that the writer learns of each change that gives it something to write.
+func TestSessionWakes(t *testing.T) {
 	t.Parallel()
 
-	rig := connected(t, func(*Terms) {})
-	rig.publish("a", packet.AtLeastOnce)
-	rig.next()
-	assert.Len(t, rig.records, 2)
-
-	rig.terms.Lasting = false
-	rig.reconnect()
-	rig.expect(repeated("a", packet.AtLeastOnce, 1))
-	assert.Empty(t, rig.records)
-	assert.Empty(t, rig.ClientID())
-}
-
-// TestRestore proves that changes that could not be stored are stored with the next ones.
-func TestRestore(t *testing.T) {
-	t.Parallel()
-
-	rig := connected(t, func(*Terms) {})
-	rig.publish("a", packet.AtLeastOnce)
-	rig.publish("b", packet.AtLeastOnce)
-
-	_, changes, err := rig.Next(nil, rig.now)
+	session := New(Hooks{}, queueLimit, nil)
+	_, err := session.Publish(t.Context(), &packet.Publish{Topic: "a", QoS: packet.AtLeastOnce})
 	require.NoError(t, err)
-	rig.handle(&packet.PubAck{PacketID: 1})
-	rig.Restore(changes)
-	rig.next()
-	assert.Equal(t, []string{"client", "message/2"}, keys(rig.records))
+	_, err = session.Publish(t.Context(), &packet.Publish{Topic: "b", QoS: packet.AtLeastOnce})
+	require.NoError(t, err)
+	assert.Empty(t, session.wake, "there is no connection")
+
+	session.Begin(Terms{Version: packet.V5, SendMaximum: 1, MaximumQoS: packet.ExactlyOnce})
+	assert.Len(t, session.wake, 1)
+	<-session.wake
+
+	batch, err := session.Next(nil)
+	require.NoError(t, err)
+	assert.NotEmpty(t, batch)
+	session.Wrote()
+	assert.Empty(t, session.wake, "the broker takes one message at a time")
+
+	require.NoError(t, session.Handle(&packet.PubAck{PacketID: 1}))
+	assert.Len(t, session.wake, 1)
 }
 
-// TestNextWithoutConnection proves that nothing is sent without a connection.
-func TestNextWithoutConnection(t *testing.T) {
+// TestSessionFails proves that the writer learns of an answer that the broker does not accept.
+func TestSessionFails(t *testing.T) {
 	t.Parallel()
 
-	rig := newRig(t)
-	rig.publish("a", packet.AtMostOnce)
-	rig.Subscribe(subscribeTo(0, "a"))
-	assert.False(t, rig.Ready())
+	session := New(Hooks{}, 1, nil)
+	session.Begin(Terms{Version: packet.V5, MaximumPacketSize: 3})
+	require.ErrorIs(t, session.Handle(&packet.PubRec{PacketID: 1}), packet.ErrTooLarge)
+	assert.Len(t, session.wake, 1)
 
-	sent, changes, err := rig.Next([]byte{1}, rig.now)
-	require.NoError(t, err)
-	assert.Equal(t, []byte{1}, sent)
-	assert.Empty(t, changes)
+	batch, err := session.Next([]byte("before"))
+	require.ErrorIs(t, err, packet.ErrTooLarge)
+	assert.Equal(t, "before", string(batch))
 }
 
-// TestAfterClose proves that nothing starts once the session is closed, and that what is stored stays for a
-// later client.
-func TestAfterClose(t *testing.T) {
+// TestSessionWake proves that the writer can be woken for something that is not in the session.
+func TestSessionWake(t *testing.T) {
 	t.Parallel()
 
-	rig := connected(t, func(*Terms) {})
-	delivery, err := rig.Receive(message("a", packet.ExactlyOnce, 1))
-	require.NoError(t, err)
-	require.NoError(t, rig.Acknowledge(delivery, packet.Success, ""))
-	rig.next()
+	session := New(Hooks{}, 1, nil)
+	session.Wake()
+	assert.Len(t, session.Woken(), 1)
+}
 
-	next := rig.restart()
-	stored := keys(next.records)
+// TestNotify proves that a signal is kept and that a second one does not block.
+func TestNotify(t *testing.T) {
+	t.Parallel()
 
-	next.Close(errStub)
-	next.begin()
+	signal := make(chan struct{}, 1)
 
-	_, err = next.Publish(message("b", packet.AtLeastOnce, 0), next.now)
-	require.ErrorIs(t, err, errStub)
-
-	for _, request := range []*Request{
-		next.Subscribe(subscribeTo(0, "a")), next.Unsubscribe(&packet.Unsubscribe{Filters: []string{"a"}}),
-	} {
-		require.True(t, isDone(request.Done()))
-		require.ErrorIs(t, request.Answer().Err, errStub)
-	}
-
-	next.End(errStub)
-	next.expect()
-	assert.Equal(t, stored, keys(next.records))
+	notify(signal)
+	notify(signal)
+	assert.Len(t, signal, 1)
 }

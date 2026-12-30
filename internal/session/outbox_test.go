@@ -171,10 +171,10 @@ func TestQueueLimit(t *testing.T) {
 	first := rig.publish("a", packet.AtMostOnce)
 	rig.publish("b", packet.AtMostOnce)
 
-	_, err := rig.Publish(message("c", packet.AtMostOnce, 0), rig.now)
-	require.ErrorIs(t, err, ErrFull)
+	_, err := rig.state.publish(message("c", packet.AtMostOnce, 0), rig.now)
+	require.ErrorIs(t, err, errFull)
 
-	rig.Abandon(first, errStub)
+	rig.abandon(first, errStub)
 	rig.publish("c", packet.AtMostOnce)
 
 	rig.begin()
@@ -183,8 +183,8 @@ func TestQueueLimit(t *testing.T) {
 	large := &packet.Publish{Topic: "a", Payload: make([]byte, 1000)}
 	rig.queue(large)
 
-	_, err = rig.Publish(message("d", packet.AtMostOnce, 0), rig.now)
-	require.ErrorIs(t, err, ErrFull)
+	_, err = rig.state.publish(message("d", packet.AtMostOnce, 0), rig.now)
+	require.ErrorIs(t, err, errFull)
 }
 
 // TestLostSession proves that a message is not sent again when the broker has lost the session. The caller
@@ -218,12 +218,12 @@ func TestEnd(t *testing.T) {
 	rig := connected(t, func(terms *Terms) { terms.Lasting = false })
 	first, second := rig.publish("a", packet.AtMostOnce), rig.publish("b", packet.AtLeastOnce)
 
-	_, _, err := rig.Next(nil, rig.now)
+	_, _, err := rig.state.next(nil, rig.now)
 	require.NoError(t, err)
 
 	waiting := rig.publish("c", packet.AtLeastOnce)
 
-	rig.End(errStub)
+	rig.end(errStub)
 	assertFailed(t, first, errStub, ErrUnconfirmed)
 	assertFailed(t, second, errStub, ErrUnconfirmed)
 	require.EqualError(t, second.Outcome().Err, `message for "b": message not confirmed: stub`)
@@ -245,13 +245,13 @@ func TestAbandon(t *testing.T) {
 	rig := connected(t, func(*Terms) {})
 	sent, waiting := rig.publish("a", packet.AtLeastOnce), rig.publish("b", packet.AtLeastOnce)
 
-	outcome := rig.Abandon(waiting, errStub)
+	outcome := rig.abandon(waiting, errStub)
 	assertFailed(t, waiting, errStub)
 	assert.Equal(t, waiting.Outcome(), outcome)
 	require.NotErrorIs(t, outcome.Err, ErrUnconfirmed)
 
 	rig.expect(message("a", packet.AtLeastOnce, 1))
-	outcome = rig.Abandon(sent, errStub)
+	outcome = rig.abandon(sent, errStub)
 	require.ErrorIs(t, outcome.Err, errStub)
 	require.ErrorIs(t, outcome.Err, ErrUnconfirmed)
 	assert.False(t, isDone(sent.Done()))
@@ -261,7 +261,7 @@ func TestAbandon(t *testing.T) {
 	assertFailed(t, sent, errRefused)
 	require.Len(t, rig.reports, 1)
 	require.ErrorIs(t, rig.reports[0], errRefused)
-	require.ErrorIs(t, rig.Abandon(sent, errStub).Err, errRefused, "the outcome was known")
+	require.ErrorIs(t, rig.abandon(sent, errStub).Err, errRefused, "the outcome was known")
 }
 
 // TestClose proves that the end of the client ends every wait. A stored message is no failure, because a
@@ -275,15 +275,15 @@ func TestClose(t *testing.T) {
 
 			rig := connected(t, func(terms *Terms) { terms.Lasting = lasting })
 			sent := rig.publish("a", packet.AtLeastOnce)
-			subscribing := rig.Subscribe(subscribeTo(0, "a"))
+			subscribing := rig.subscribe(subscribeTo(0, "a"))
 
 			rig.next()
-			rig.Abandon(sent, errStub)
+			rig.abandon(sent, errStub)
 
 			waiting := rig.publish("b", packet.AtLeastOnce)
-			unsubscribing := rig.Unsubscribe(&packet.Unsubscribe{Filters: []string{"a"}})
+			unsubscribing := rig.unsubscribe(&packet.Unsubscribe{Filters: []string{"a"}})
 
-			rig.Close(errStub)
+			rig.close(errStub)
 			assertFailed(t, sent, errStub, ErrUnconfirmed)
 			assertFailed(t, waiting, errStub)
 			require.NotErrorIs(t, waiting.Outcome().Err, ErrUnconfirmed)
@@ -310,12 +310,12 @@ func TestCloseDuringAWrite(t *testing.T) {
 	rig := connected(t, func(*Terms) {})
 	written := rig.publish("a", packet.AtMostOnce)
 
-	_, _, err := rig.Next(nil, rig.now)
+	_, _, err := rig.state.next(nil, rig.now)
 	require.NoError(t, err)
 
-	rig.Close(errStub)
+	rig.close(errStub)
 	assertFailed(t, written, errStub, ErrUnconfirmed)
 
-	rig.Wrote()
-	rig.End(errStub)
+	rig.wrote()
+	rig.end(errStub)
 }

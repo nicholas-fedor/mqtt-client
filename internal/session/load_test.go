@@ -30,7 +30,7 @@ func TestLoad(t *testing.T) {
 	rig.next()
 
 	next := rig.restart()
-	assert.Equal(t, "c", next.ClientID())
+	assert.Equal(t, "c", next.clientID)
 
 	next.now = next.now.Add(4 * time.Second)
 	next.begin()
@@ -56,7 +56,7 @@ func TestLoadRefusesDamage(t *testing.T) {
 	rig := connected(t, func(*Terms) {})
 	rig.publish("a", packet.AtLeastOnce)
 	rig.publish("a", packet.ExactlyOnce)
-	rig.Subscribe(subscribeTo(0, "a"))
+	rig.subscribe(subscribeTo(0, "a"))
 	rig.next()
 	rig.handle(&packet.SubAck{PacketID: 1, ReasonCodes: []packet.ReasonCode{0}})
 	rig.next()
@@ -82,7 +82,7 @@ func TestLoadRefusesDamage(t *testing.T) {
 		"truncated subscription":    {"subscription/a", subscribed[:5]},
 		"other subscription filter": {"subscription/b", subscribed},
 	} {
-		session := New(rig.hooks(), queueLimit, true)
-		require.ErrorIs(t, session.Load(map[string][]byte{record.key: record.content}), ErrRecord, name)
+		state := newState(rig.hooks(), queueLimit, true)
+		require.ErrorIs(t, state.load(map[string][]byte{record.key: record.content}), ErrRecord, name)
 	}
 }

@@ -70,11 +70,11 @@ func (o *outbox) abandon(message *Message, reason error) Outcome {
 //
 // Returns:
 //   - *Message: the message.
-//   - error: an [ErrFull], or nil. An empty queue takes a message of any size.
+//   - error: an [errFull], or nil. An empty queue takes a message of any size.
 func (o *outbox) add(publish *packet.Publish, now time.Time) (*Message, error) {
 	size := Size(publish)
 	if o.waiting.first != nil && o.waiting.size+size > o.limit {
-		return nil, ErrFull
+		return nil, errFull
 	}
 
 	message := &Message{

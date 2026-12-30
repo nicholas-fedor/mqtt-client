@@ -130,7 +130,7 @@ func TestTransportWriteFailsAfterTheEnd(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		err := client.session.lapse(ctx)
+		err := client.session.Lapse(ctx)
 		require.ErrorIs(t, err, errStub)
 		require.NotErrorIs(t, err, errSilent)
 	})

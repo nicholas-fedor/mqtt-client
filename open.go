@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/order"
+	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -21,7 +22,7 @@ type opener struct {
 	// exchanger runs the enhanced authentications, or is nil. Any goroutine can use it.
 	exchanger *exchanger
 	// session gets the reason why there is no connection, and tells what can be resumed.
-	session *sharedSession
+	session *session.Session
 	// report takes an error that no call returns. It must not wait.
 	report func(failure error)
 	// clientID is the client identifier, or empty while nobody has chosen one.
@@ -41,14 +42,14 @@ var errUnknownSession = errors.New("broker resumed a session that the client doe
 //
 // Parameters:
 //   - config: the configuration with its defaults.
-//   - session: the session of the client.
+//   - shared: the session of the client.
 //   - report: takes an error that no call returns. It must not wait.
 //
 // Returns:
 //   - *opener: the opener.
-func newOpener(config *Config, session *sharedSession, report func(failure error)) *opener {
+func newOpener(config *Config, shared *session.Session, report func(failure error)) *opener {
 	opener := &opener{
-		config: config, exchanger: nil, session: session, report: report, clientID: config.ClientID, failures: 0,
+		config: config, exchanger: nil, session: shared, report: report, clientID: config.ClientID, failures: 0,
 		version: 0, portFits: false,
 	}
 
@@ -64,7 +65,7 @@ func newOpener(config *Config, session *sharedSession, report func(failure error
 // Returns:
 //   - bool: true when the client has state for the session, or does without it.
 func (o *opener) canResume() bool {
-	return o.config.AdoptSession || o.session.resumable()
+	return o.config.AdoptSession || o.session.Resumable()
 }
 
 // discard has the broker discard the session, if the client can have one. It opens a connection for that.
@@ -123,7 +124,7 @@ func (o *opener) establish(ctx context.Context) (*handshake, error) {
 		err = fmt.Errorf("%w: %w", context.Cause(ctx), err)
 	}
 
-	o.session.fail(err)
+	o.session.Fail(err)
 
 	return nil, err
 }
@@ -165,7 +166,7 @@ func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*handshake
 	_, refused := errors.AsType[*ReasonError](err)
 	if opening.requested && !refused {
 		// The broker can have accepted the client and made a new session, which it resumes the next time.
-		o.session.doubt()
+		o.session.Doubt()
 	}
 
 	if _, bare := conn.(*net.TCPConn); bare {

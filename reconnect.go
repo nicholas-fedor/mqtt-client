@@ -146,8 +146,8 @@ func (o *opener) pause(ctx context.Context, wait time.Duration) error {
 
 	for {
 		select {
-		case <-o.session.wake:
-			err := o.session.flush()
+		case <-o.session.Woken():
+			err := o.session.Flush()
 			if err != nil {
 				o.report(err)
 			}
@@ -267,7 +267,7 @@ func (c *Client) run(transport *transport) {
 	}
 
 	// The application can have acknowledged messages since the last connection.
-	err := c.session.flush()
+	err := c.session.Flush()
 	if err != nil {
 		c.report(err)
 	}

@@ -10,14 +10,14 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// Load takes over a stored session.
+// load takes over a stored session.
 //
 // Parameters:
 //   - records: the content of each record by its key.
 //
 // Returns:
 //   - error: an [ErrRecord] when there is one that this package did not write, or nil.
-func (s *Session) Load(records map[string][]byte) error {
+func (s *state) load(records map[string][]byte) error {
 	for key, record := range records {
 		if len(record) == 0 || record[0] != recordVersion {
 			return fmt.Errorf("%w %q: unknown version", ErrRecord, key)
@@ -42,7 +42,7 @@ func (s *Session) Load(records map[string][]byte) error {
 //
 // Returns:
 //   - error: an [ErrRecord], or nil.
-func (s *Session) loadRecord(key string, content []byte) error {
+func (s *state) loadRecord(key string, content []byte) error {
 	kind, name, _ := strings.Cut(key, separator)
 
 	switch kind {

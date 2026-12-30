@@ -99,7 +99,7 @@ func (c *Client) EndSession(ctx context.Context) error {
 		}
 	}
 
-	return c.session.clear()
+	return c.session.Clear() //nolint:wrapcheck // The error says what failed.
 }
 
 // end ends the connection and waits until nobody is busy with the client, which is closed. It does not wait for a
@@ -167,7 +167,7 @@ func (c *Client) stop(reason error) *transport {
 
 	if c.life.Err() == nil {
 		c.finish(reason)
-		c.session.close(reason)
+		c.session.Close(reason)
 		c.conclude()
 	}
 

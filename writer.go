@@ -23,7 +23,7 @@ func (t *transport) collect(batch []byte) ([]byte, bool) {
 	// After the application has asked for the end, the session has only acknowledgements left. After a failure
 	// the broker gets none of what it has.
 	if reason == nil || isPlainClose(reason) {
-		extended, err := t.session.next(batch)
+		extended, err := t.session.Next(batch)
 		if err != nil && reason == nil {
 			// The next batch tells the broker why.
 			t.fail(err)
@@ -61,7 +61,7 @@ func (t *transport) write() {
 	)
 
 	for !last {
-		<-t.session.wake
+		<-t.session.Woken()
 
 		batch, last = t.collect(batch)
 		if len(batch) == 0 {
@@ -80,7 +80,7 @@ func (t *transport) write() {
 			return
 		}
 
-		t.session.wrote()
+		t.session.Wrote()
 
 		batch = spare(batch)
 	}
@@ -101,7 +101,7 @@ func (t *transport) wrote(failure error) {
 		t.failure = failure
 		t.shut(lost(failure))
 		// The end can be decided already, for a reason that the failed write must not replace.
-		t.session.fail(t.reason())
+		t.session.Fail(t.reason())
 		t.closeAfter(drainTime)
 	}
 }

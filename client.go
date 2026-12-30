@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/order"
+	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -31,7 +32,7 @@ type Client struct {
 	// opener opens the connections.
 	opener *opener
 	// session holds what the client and the broker exchange.
-	session *sharedSession
+	session *session.Session
 	// consumer passes the messages of the broker to the handler.
 	consumer *consumer
 	// transport is the open connection, or nil.
@@ -81,11 +82,13 @@ func New(config Config) (*Client, error) { //nolint:gocritic // The client keeps
 	}
 
 	client.changed = sync.NewCond(&client.mu)
-	client.session = newSharedSession(&config, client.report)
+	client.session = session.New(
+		session.Hooks{Refusal: newReasonError, Report: client.report}, config.MaximumQueueSize, config.Store,
+	)
 	client.consumer = newConsumer(life, stopped, &config, client.session, client.report)
 	client.opener = newOpener(&config, client.session, client.report)
 
-	stored, err := client.session.load(&config)
+	stored, err := config.load(client.session)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +234,7 @@ func (c *Client) claim(ctx context.Context) (bool, error) {
 	case c.life.Err() != nil:
 		return false, context.Cause(c.life) //nolint:contextcheck // It has the reason why the client has stopped.
 	case err != nil:
-		return false, fmt.Errorf("waiting for a connection: %w", c.session.lapse(ctx))
+		return false, fmt.Errorf("waiting for a connection: %w", c.session.Lapse(ctx))
 	default:
 		return false, nil
 	}

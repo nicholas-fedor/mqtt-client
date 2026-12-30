@@ -5,7 +5,7 @@ package session
 
 import "github.com/nicholas-fedor/mqtt-client/packet"
 
-// Hooks holds the functions of the caller. They must not call the session.
+// Hooks holds the functions of the caller. They must not call the session or wait, because they run while it is locked.
 type Hooks struct {
 	// Refusal returns the error for a refusal by the broker. It gets the type of the packet with the
 	// refusal, the reason code, the topic or the topic filter, and the properties, which can be nil.

@@ -3,15 +3,15 @@
 
 package session
 
-// Changes holds the records that have to be stored, by key. A record that has to be deleted is nil.
-type Changes map[string][]byte
+// changes holds the records that have to be stored, by key. A record that has to be deleted is nil.
+type changes map[string][]byte
 
-// Split returns the changes in the form that a store takes.
+// split returns the changes in the form that a store takes.
 //
 // Returns:
 //   - map[string][]byte: the records to write, by key.
 //   - []string: the keys of the records to delete, in no order.
-func (c Changes) Split() (map[string][]byte, []string) {
+func (c changes) split() (map[string][]byte, []string) {
 	var remove []string
 
 	save := make(map[string][]byte, len(c))

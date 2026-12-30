@@ -523,7 +523,7 @@ func TestReconnectQueueTellsWhy(t *testing.T) {
 
 		_, err = client.PublishAsync(ctx, Message{Topic: "t"})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		require.ErrorIs(t, err, errNotConnected)
+		require.ErrorContains(t, err, "no connection yet")
 		require.NoError(t, client.Disconnect(t.Context()))
 		require.ErrorIs(t, <-first, ErrClosed)
 	})
@@ -546,12 +546,12 @@ func TestCallsBeforeConnect(t *testing.T) {
 			return err
 		}
 
-		require.ErrorIs(t, publish(), errNotConnected)
+		require.ErrorContains(t, publish(), "no connection yet")
 		require.Error(t, client.Connect(t.Context()))
 
 		err := publish()
 		require.ErrorIs(t, err, errStub)
-		require.NotErrorIs(t, err, errNotConnected)
+		assert.NotContains(t, err.Error(), "no connection yet")
 	})
 }
 

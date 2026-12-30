@@ -29,7 +29,7 @@ type transport struct {
 	// stream reads the packets of the broker.
 	stream *stream
 	// session holds what the client and the broker exchange.
-	session *sharedSession
+	session *session.Session
 	// consumer takes the messages of the broker.
 	consumer *consumer
 	// terms holds what the session has to know about the connection.
@@ -121,7 +121,7 @@ func (t *transport) checkAlive() bool {
 
 	if ping {
 		t.outgoing, _ = packet.Append(t.outgoing, t.info.Version, new(packet.PingReq)) //nolint:errcheck // It is empty.
-		notify(t.session.wake)
+		t.session.Wake()
 	}
 
 	if wait == 0 {
@@ -160,9 +160,9 @@ func (t *transport) decide(reason error, farewell []byte) bool {
 
 	t.farewell = farewell
 	t.finish(reason)
-	t.session.fail(reason)
+	t.session.Fail(reason)
 	t.closeAfter(t.keepAlive.patience(t.stream.now()))
-	notify(t.session.wake)
+	t.session.Wake()
 
 	return true
 }
@@ -225,7 +225,7 @@ func (t *transport) handle(received packet.Packet) error {
 	default:
 	}
 
-	return t.session.handle(received)
+	return t.session.Handle(received) //nolint:wrapcheck // The error names the packet.
 }
 
 // leave ends the connection because the application asks for it.
@@ -320,7 +320,7 @@ func (t *transport) reason() error {
 // Returns:
 //   - error: the reason for the end.
 func (t *transport) run() error {
-	t.session.begin(t.terms)
+	t.session.Begin(t.terms)
 
 	go t.read()
 
@@ -336,7 +336,7 @@ func (t *transport) run() error {
 	_ = t.stream.conn.Close()
 
 	reason := context.Cause(t.life)
-	t.session.end(reason)
+	t.session.End(reason)
 
 	return reason
 }

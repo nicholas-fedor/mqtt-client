@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +21,8 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// world is a client and a broker that exchange messages over connections that break at any moment.
+// world is a client and a broker that exchange messages over connections that break at any moment. It is also the store
+// of the client.
 type world struct {
 	// t is the test.
 	t *testing.T
@@ -127,9 +127,11 @@ func (w *world) start() {
 	w.client = session.New(session.Hooks{
 		Refusal: func(packet.Type, packet.ReasonCode, string, *packet.Properties) error { return errCut },
 		Report:  func(failure error) { assert.NoError(w.t, failure) },
-	}, 1<<20, true)
+	}, 1<<20, w)
 	w.working = nil
-	require.NoError(w.t, w.client.Load(maps.Clone(w.records)))
+
+	_, err := w.client.Load()
+	require.NoError(w.t, err)
 }
 
 // run lets things happen at random, and then without trouble until nothing is left to do.
@@ -239,6 +241,22 @@ func unique(numbers []int) []int {
 	})
 }
 
+// Apply stores changes of the client.
+func (w *world) Apply(save map[string][]byte, remove []string) error {
+	maps.Copy(w.records, save)
+
+	for _, key := range remove {
+		delete(w.records, key)
+	}
+
+	return nil
+}
+
+// Load returns what the client has stored.
+func (w *world) Load() (map[string][]byte, error) {
+	return maps.Clone(w.records), nil
+}
+
 // connect opens a connection.
 func (w *world) connect() {
 	w.connected = true
@@ -280,22 +298,17 @@ func (w *world) cut() {
 // publish sends a message from the client.
 func (w *world) publish() {
 	if w.published < total {
-		w.client.Publish(numbered(w.published), time.Time{})
+		_, err := w.client.Publish(w.t.Context(), numbered(w.published))
+		require.NoError(w.t, err)
+
 		w.published++
 	}
 }
 
 // write writes a batch of the client. A crash can come between storing and writing.
 func (w *world) write(crash bool) {
-	sent, changes, err := w.client.Next(nil, time.Time{})
+	sent, err := w.client.Next(nil)
 	require.NoError(w.t, err)
-
-	save, remove := changes.Split()
-	maps.Copy(w.records, save)
-
-	for _, key := range remove {
-		delete(w.records, key)
-	}
 
 	reader := packet.NewReader(bytes.NewReader(sent), w.version, 0)
 
