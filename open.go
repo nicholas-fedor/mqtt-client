@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -52,7 +53,7 @@ func newOpener(config *Config, session *sharedSession, report func(failure error
 	}
 
 	if config.Authenticator != nil {
-		opener.exchanger = &exchanger{authenticator: config.Authenticator, turn: newTurn()}
+		opener.exchanger = &exchanger{authenticator: config.Authenticator, turn: order.NewTurn()}
 	}
 
 	return opener
@@ -149,7 +150,7 @@ func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*handshake
 
 	opening := &handshake{
 		stream: newStream(conn, connect.Version, o.config.MaximumPacketSize), exchanger: o.exchanger, connect: connect,
-		info: Connection{}, writing: newTurn(), requested: false, ended: false,
+		info: Connection{}, writing: order.NewTurn(), requested: false, ended: false,
 	}
 
 	err = opening.run(ctx, request)

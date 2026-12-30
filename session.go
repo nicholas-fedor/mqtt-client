@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -26,7 +27,7 @@ type sharedSession struct {
 	// wake tells the writer of the connection that there is something to write.
 	wake chan struct{}
 	// queuing is the turn of the call that adds a message to the queue. The others wait in order.
-	queuing turn
+	queuing order.Turn
 	// room tells the call that has the turn that the queue has become shorter.
 	room chan struct{}
 	// mu guards session and outage.
@@ -49,7 +50,7 @@ func newSharedSession(config *Config, report func(failure error)) *sharedSession
 
 	return &sharedSession{
 		session: session.New(hooks, config.MaximumQueueSize, config.Store != nil), store: config.Store,
-		outage: errNotConnected, wake: make(chan struct{}, 1), queuing: newTurn(), room: make(chan struct{}, 1),
+		outage: errNotConnected, wake: make(chan struct{}, 1), queuing: order.NewTurn(), room: make(chan struct{}, 1),
 		mu: sync.Mutex{},
 	}
 }
@@ -236,11 +237,11 @@ func (s *sharedSession) publish(ctx context.Context, publish *packet.Publish) (*
 	// The lifetime of the message starts with the call.
 	now := time.Now()
 
-	err := s.queuing.take(ctx)
+	err := s.queuing.Take(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("waiting for room in the queue: %w", s.lapse(ctx))
 	}
-	defer s.queuing.pass()
+	defer s.queuing.Pass()
 
 	for {
 		message, err := s.tryPublish(publish, now)
@@ -367,4 +368,16 @@ func (s *sharedSession) wrote() {
 	defer s.release()
 
 	s.session.Wrote()
+}
+
+// notify puts a signal into a channel with room for one. It never blocks, and a signal that nobody has taken
+// yet stands for this one too.
+//
+// Parameters:
+//   - signal: the channel.
+func notify(signal chan<- struct{}) {
+	select {
+	case signal <- struct{}{}:
+	default:
+	}
 }

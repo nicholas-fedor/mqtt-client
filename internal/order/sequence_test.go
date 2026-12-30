@@ -1,7 +1,7 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
-package mqtt
+package order
 
 import (
 	"testing"
@@ -17,18 +17,18 @@ func TestSequence(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var (
-			items   *sequence[int]
+			items   *Sequence[int]
 			order   []int
 			running int
 		)
 
-		items = newSequence(func(item int) {
+		items = NewSequence(func(item int) {
 			running++
 
 			assert.Equal(t, 1, running)
 
 			if item == 2 {
-				items.add(4)
+				items.Add(4)
 			}
 
 			time.Sleep(time.Second)
@@ -39,15 +39,15 @@ func TestSequence(t *testing.T) {
 
 		begin := time.Now()
 
-		items.add(1)
-		items.add(2)
-		items.add(3)
+		items.Add(1)
+		items.Add(2)
+		items.Add(3)
 		assert.Zero(t, time.Since(begin))
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		assert.Equal(t, []int{1, 2, 3, 4}, order)
 
-		items.add(5)
+		items.Add(5)
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		assert.Equal(t, []int{1, 2, 3, 4, 5}, order)

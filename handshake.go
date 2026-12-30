@@ -11,6 +11,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -23,7 +24,7 @@ type handshake struct {
 	// connect is the CONNECT packet.
 	connect *packet.Connect
 	// writing is the turn to write. It guards requested and ended.
-	writing turn
+	writing order.Turn
 	// info describes the connection once the broker has accepted the client.
 	info Connection
 	// requested reports that the CONNECT packet is written.
@@ -106,8 +107,8 @@ func (h *handshake) close(words []byte) {
 	defer limit.Stop()
 
 	// This cannot take long, because the limit also ends a write that is under way.
-	h.writing <- struct{}{}
-	defer h.writing.pass()
+	h.writing.Await()
+	defer h.writing.Pass()
 
 	if h.requested && !h.ended && len(words) > 0 {
 		_, _ = h.stream.conn.Write(words) //nolint:errcheck // The connection is about to close.
@@ -265,11 +266,11 @@ func (h *handshake) unsent(ctx context.Context, failure error) error {
 // Returns:
 //   - error: the reason why the packet is not written, or nil.
 func (h *handshake) write(ctx context.Context, request []byte) error {
-	err := h.writing.take(ctx)
+	err := h.writing.Take(ctx)
 	if err != nil {
-		return err
+		return err //nolint:wrapcheck // It is the cause of the end of the context.
 	}
-	defer h.writing.pass()
+	defer h.writing.Pass()
 
 	if h.ended {
 		return net.ErrClosed

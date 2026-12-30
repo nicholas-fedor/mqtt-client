@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -121,7 +122,7 @@ func TestAuthenticationQuotesTheBroker(t *testing.T) {
 	authenticator := &stubAuthenticator{err: map[string]error{
 		"continue": errors.New("server error: a\nb"), "finish": errors.New("server error: c\x1b"),
 	}}
-	exchanger := &exchanger{authenticator: authenticator, turn: newTurn()}
+	exchanger := &exchanger{authenticator: authenticator, turn: order.NewTurn()}
 	challenge := exchanger.packet(packet.ContinueAuthentication, nil)
 
 	_, err := exchanger.answer(t.Context(), challenge)

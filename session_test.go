@@ -314,3 +314,14 @@ func TestSessionEndsWithTheConnection(t *testing.T) {
 		})
 	}
 }
+
+// TestNotify proves that a signal is kept and that a second one does not block.
+func TestNotify(t *testing.T) {
+	t.Parallel()
+
+	signal := make(chan struct{}, 1)
+
+	notify(signal)
+	notify(signal)
+	assert.Len(t, signal, 1)
+}

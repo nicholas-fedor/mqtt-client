@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -204,7 +205,7 @@ func TestConnectRefusedEarly(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				near, far := net.Pipe()
 				opening := &handshake{
-					stream: newStream(&deafConn{Conn: near}, V5, 0), connect: &packet.Connect{Version: V5}, writing: newTurn(),
+					stream: newStream(&deafConn{Conn: near}, V5, 0), connect: &packet.Connect{Version: V5}, writing: order.NewTurn(),
 				}
 
 				begin := time.Now()
@@ -275,7 +276,7 @@ func TestHandshakeClosed(t *testing.T) {
 		conn, err := network.Dial(t.Context(), "", "")
 		require.NoError(t, err)
 
-		opening := &handshake{stream: newStream(conn, V5, 0), writing: newTurn()}
+		opening := &handshake{stream: newStream(conn, V5, 0), writing: order.NewTurn()}
 		opening.close(normalEnd)
 		require.ErrorIs(t, opening.write(t.Context(), pingReq), net.ErrClosed)
 		require.NoError(t, <-result)
@@ -283,7 +284,7 @@ func TestHandshakeClosed(t *testing.T) {
 		ended, end := context.WithCancel(t.Context())
 		end()
 
-		require.NoError(t, opening.writing.take(t.Context()))
+		require.NoError(t, opening.writing.Take(t.Context()))
 		require.ErrorIs(t, opening.write(ended, pingReq), context.Canceled)
 	})
 }
