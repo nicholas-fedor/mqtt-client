@@ -5,6 +5,8 @@ package supervisor
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"testing"
 	"testing/synctest"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -39,6 +42,41 @@ func TestOpenerDiscardNothing(t *testing.T) {
 
 	require.NoError(t, newOpener(Config{Lasting: true}, "").discard(t.Context()))
 	require.NoError(t, newOpener(Config{}, "c").discard(t.Context()))
+}
+
+// TestOpenerReachAfterALossElsewhere proves that the client gives up at once when an attempt fails because another client
+// has lost its connection for good.
+func TestOpenerReachAfterALossElsewhere(t *testing.T) {
+	t.Parallel()
+
+	refused := lost(packet.TypeDisconnect, packet.NotAuthorized)
+
+	for name, change := range map[string]func(config *Config){
+		"credentials": func(config *Config) {
+			config.Prepare = func(context.Context) (func(request Request) *packet.Connect, error) {
+				return nil, fmt.Errorf("credentials: %w", refused)
+			}
+		},
+		"dial": func(config *Config) {
+			config.Dial = func(context.Context, string, string) (net.Conn, error) { return nil, refused }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				rig := newRig(t, "c", Config{})
+				change(&rig.config)
+
+				ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+				defer stop()
+
+				_, err := rig.reach(ctx)
+				require.ErrorIs(t, err, link.ErrConnectionLost)
+				assert.Empty(t, rig.asked)
+				assert.False(t, IsTemporary(err, inspect))
+			})
+		})
+	}
 }
 
 // TestOpenerReopen proves that the client tries again after every error, reports each one, and counts the failures
@@ -78,7 +116,7 @@ func TestOpenerReopen(t *testing.T) {
 func TestOpenerReopenStops(t *testing.T) {
 	t.Parallel()
 
-	takeover := &refusal{kind: packet.TypeDisconnect, code: packet.SessionTakenOver}
+	takeover := lost(packet.TypeDisconnect, packet.SessionTakenOver)
 	stops := func(int, error) (time.Duration, bool) { return 0, false }
 
 	for name, test := range map[string]struct {

@@ -34,7 +34,7 @@ type Config struct {
 	//
 	// [Client.Connect] tries again after an error of Dial, unless a certificate does not check out. An error with a
 	// method Permanent() bool decides that itself. When it returns true, Connect returns the error at once. After the
-	// first connection the method has no effect, and Retry decides instead.
+	// first connection Retry decides instead, and [IsTemporary] respects the method.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 	// OnConnect is called after each connection. The hooks run one at a time, and a hook can call any
 	// method of the client.
@@ -49,7 +49,7 @@ type Config struct {
 	// tries again. It gets the number of failures in a row and the last one. It returns the wait before the next
 	// attempt, or false to give up, and has to return at once. The default waits for up to a second, then twice
 	// as long each time, and never longer than a minute. A connection that lasts a minute ends the row.
-	// [NoRetry] never tries again.
+	// [NoRetry] never tries again. [IsTemporary] tells whether the failure can go away on its own.
 	Retry func(failures int, err error) (time.Duration, bool)
 	// Handler gets the messages of the broker. A [Router] picks a function by topic filter. A client that only
 	// publishes needs none.

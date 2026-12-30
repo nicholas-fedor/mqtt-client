@@ -325,7 +325,7 @@ Only CONNACK and AUTH packets can answer a CONNECT packet. When the first byte b
 
 A dial function can know more about an error than the client. Its error can therefore say whether another attempt is of any use, and `Connect` believes it. Over WebSocket, a wrong path gives status 404 and ends the attempts of `Connect`.
 
-After the first connection the client tries again after every error, also after one of the dial function that says that another attempt is of no use. The broker has accepted it before, so a refusal can be the fault of a broker that is starting up. Each failed attempt goes to `OnError`. An application that wants to stop after such an error can do so in `Retry`.
+After the first connection the client tries again after every error, also after one of the dial function that says that another attempt is of no use. The broker has accepted it before, so a refusal can be the fault of a broker that is starting up. Each failed attempt goes to `OnError`. An application that wants to stop after such an error can do so in `Retry`. `IsTemporary` gives it the rule of the first `Connect`. A lost connection counts as temporary whatever the reason code, because the next attempt shows whether the broker still accepts the client.
 
 One reason always stops the client. When another client has taken over the session, coming back would throw that one off, and the two would take turns for ever.
 

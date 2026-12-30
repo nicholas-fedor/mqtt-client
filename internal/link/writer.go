@@ -99,7 +99,7 @@ func (t *Transport) wrote(failure error) {
 
 	if failure != nil {
 		t.failure = failure
-		t.shut(lost(failure))
+		t.shut(&LostError{Err: failure})
 		// The end can be decided already, for a reason that the failed write must not replace.
 		t.session.Fail(t.Reason())
 		t.closeAfter(drainTime)

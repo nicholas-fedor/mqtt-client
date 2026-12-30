@@ -11,6 +11,7 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/internal/inbox"
 	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
+	"github.com/nicholas-fedor/mqtt-client/internal/supervisor"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -87,6 +88,26 @@ func (e *ReasonError) Error() string {
 	}
 
 	return text
+}
+
+// IsTemporary reports whether a failure of the client can go away on its own. The first [Client.Connect] tries again
+// after such an error. A [Config.Retry] function can use it to do the same later.
+//
+// It is true for these failures:
+//   - An error of the network, or a broker that does not answer.
+//   - A refusal because the broker is too busy.
+//   - A lost connection, whatever the reason code. The exception is another client that has taken over the session.
+//
+// It is false for every other error. Examples are a wrong password, a certificate that does not check out and an error
+// of [Config.Dial] whose method Permanent returns true.
+//
+// Parameters:
+//   - err: the error that Retry gets, or one that wraps it.
+//
+// Returns:
+//   - bool: true when it can.
+func IsTemporary(err error) bool {
+	return supervisor.IsTemporary(err, inspectRefusal)
 }
 
 // inspectRefusal returns what the reaction to a refusal by the broker depends on.

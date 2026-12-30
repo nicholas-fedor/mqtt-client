@@ -5,6 +5,8 @@ package mqtt
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"net"
@@ -80,6 +82,21 @@ func failing(network *wire.Network, times int) func(context.Context, string, str
 			times--
 
 			return nil, errStub
+		}
+
+		return network.Dial(ctx, protocol, address)
+	}
+}
+
+// failingAt returns a dial function of which one call fails, counted from 1. None fails when the error is nil.
+func failingAt(
+	network *wire.Network, call int64, failure error,
+) func(context.Context, string, string) (net.Conn, error) {
+	var dials atomic.Int64
+
+	return func(ctx context.Context, protocol, address string) (net.Conn, error) {
+		if dials.Add(1) == call && failure != nil {
+			return nil, failure
 		}
 
 		return network.Dial(ctx, protocol, address)
@@ -326,17 +343,9 @@ func TestReconnectAfterARefusal(t *testing.T) {
 func TestReconnectAfterAPermanentError(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		var dials atomic.Int64
-
 		events, network := new(record), wire.NewNetwork(t)
 		client := clientFor(t, network, events.watching(Config{
-			Dial: func(ctx context.Context, protocol, address string) (net.Conn, error) {
-				if dials.Add(1) == 2 {
-					return nil, stubError(true)
-				}
-
-				return network.Dial(ctx, protocol, address)
-			},
+			Dial: failingAt(network, 2, stubError(true)),
 		}))
 
 		result := start(func() error { return client.Connect(t.Context()) })
@@ -351,6 +360,52 @@ func TestReconnectAfterAPermanentError(t *testing.T) {
 		require.Len(t, failures, 2)
 		assert.Contains(t, failures[1], "stub")
 	})
+}
+
+// TestReconnectWhileTemporary proves what a Retry function gets from IsTemporary. The client comes back after a
+// DISCONNECT packet with Not authorized and after a busy broker. A failure that needs someone to act stops it.
+func TestReconnectWhileTemporary(t *testing.T) {
+	t.Parallel()
+
+	// The error of the last dial is nil when the broker refuses the login.
+	for name, final := range map[string]error{
+		"refused login":        nil,
+		"permanent dial error": stubError(true),
+		"bad certificate":      &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				network := wire.NewNetwork(t)
+				client := clientFor(t, network, Config{
+					Retry: func(_ int, err error) (time.Duration, bool) { return time.Second, IsTemporary(err) },
+					Dial:  failingAt(network, 4, final),
+				})
+
+				result := start(func() error { return client.Connect(t.Context()) })
+				accept(t, network, result, accepted).Send(disconnect(0x87))
+
+				broker := network.Accept()
+				broker.Receive()
+				broker.Send(serverBusy)
+
+				broker = network.Accept()
+				broker.Receive()
+				broker.Send(accepted)
+				broker.Close()
+
+				if final == nil {
+					broker = network.Accept()
+					broker.Receive()
+					broker.Send(refusedWith(0x87))
+				}
+
+				<-client.Done()
+				require.ErrorIs(t, client.Err(), ErrClosed)
+				assert.False(t, IsTemporary(client.Err()))
+			})
+		})
+	}
 }
 
 // TestReconnectStops proves what stops the client for good. A client whose session another one has taken over
