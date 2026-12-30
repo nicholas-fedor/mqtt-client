@@ -25,6 +25,23 @@ var errHandshake = errors.New(
 	"server breaks the rules of the WebSocket handshake, or the HTTP transport wraps the connection",
 )
 
+// explain gives the error of a read the status code and the reason of the server as data.
+//
+// Parameters:
+//   - failure: the error of the library.
+//
+// Returns:
+//   - error: a [*CloseError] with the text of the failure. It is the failure itself when the server has reported no
+//     error.
+func explain(failure error) error {
+	received, ok := errors.AsType[websocket.CloseError](failure)
+	if !ok || isOrderly(int(received.Code)) {
+		return failure
+	}
+
+	return &CloseError{Code: int(received.Code), Reason: received.Reason, err: failure}
+}
+
 // describe describes the error of an attempt to connect.
 //
 // Parameters:

@@ -196,6 +196,8 @@ A server that does not select the `mqtt` subprotocol speaks WebSocket for some o
 
 WebSocket has a closing handshake of its own. The client closes a connection only when it is done with it, so it waits no longer than a second for the server. It then closes the network connection. A server that never sends the rest of a message could hold up a read for ever otherwise.
 
+A server that closes the connection because of an error sends a status code and a reason. The module returns them as a `CloseError`, so a program does not depend on the library underneath. The library refuses writes before the read that gets the reason returns. The client would then report a failed write and not the reason, for example after a message that is too large for the server. A write that fails therefore waits up to a second for that read. It never waits past its deadline.
+
 The connection starts as an HTTP request, and the server can redirect it. The client does not follow a redirect from TLS to a URL without it, because the password would then go over the network in the clear. The application can refuse other redirects. The next attempt would get the same one, so a refusal ends the attempts of `Connect`. It tries again when the error of the application says that it can pass. It also does so when the application could not decide, such as after a timeout. The errors of the request do not hold the URL, since that can have a token.
 
 The HTTP client tells the target of a redirect the whole URL that led there, in the `Referer` field. The module leaves that field out, because the URL can have a token and a broker has no use for the field. One that the application sets stays as it is.

@@ -4,6 +4,7 @@
 package websocket
 
 import (
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -28,7 +29,7 @@ func TestRead(t *testing.T) {
 		{"server goes away", "", "EOF", 1001},
 		{"without a status", "", "EOF", 1005},
 		{"lost", "", "EOF", 1006},
-		{"refused", "no\nentry", `server closed the connection with status 1008 and reason "no\nentry"`, 1008},
+		{"refused", "no\n\"entry\"", `server closed the connection with status 1008 and reason "no\n\"entry\""`, 1008},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server, conn := dial(t)
@@ -54,6 +55,14 @@ func TestRead(t *testing.T) {
 
 			_, err = conn.Write(buffer)
 			require.EqualError(t, err, test.want)
+
+			failure, refused := errors.AsType[*CloseError](err)
+			assert.Equal(t, test.want != "EOF", refused)
+
+			if refused {
+				assert.Equal(t, test.code, failure.Code)
+				assert.Equal(t, test.reason, failure.Reason)
+			}
 		})
 	}
 }
@@ -97,14 +106,14 @@ func TestSetDeadline(t *testing.T) {
 	server.send("a")
 	server.end(1008, "")
 	time.Sleep(time.Millisecond)
-	require.ErrorIs(t, conn.SetWriteDeadline(time.Time{}), errRefused)
+	require.ErrorAs(t, conn.SetWriteDeadline(time.Time{}), new(*CloseError))
 	require.NoError(t, conn.SetDeadline(time.Time{}))
 
 	_, err = conn.Read(buffer)
 	require.NoError(t, err)
 	_, err = conn.Read(buffer)
-	require.ErrorIs(t, err, errRefused)
-	require.ErrorIs(t, conn.SetDeadline(time.Time{}), errRefused)
+	require.ErrorAs(t, err, new(*CloseError))
+	require.ErrorAs(t, conn.SetDeadline(time.Time{}), new(*CloseError))
 }
 
 // TestClose proves that Close ends a read at once, also when the server does not answer, and that nothing can be written

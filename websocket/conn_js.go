@@ -51,7 +51,8 @@ func (c *conn) Close() error {
 //
 // Returns:
 //   - int: the number of bytes.
-//   - error: the reason why the connection ended, or nil. It is [io.EOF] when the server closed it in good order.
+//   - error: the reason why the connection ended, or nil. It is [io.EOF] when the server closed it in good order, and a
+//     [*CloseError] when it did so because of an error.
 func (c *conn) Read(buffer []byte) (int, error) {
 	count, err := c.Conn.Read(buffer)
 

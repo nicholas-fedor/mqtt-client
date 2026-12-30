@@ -6,9 +6,10 @@
 package websocket
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net"
-	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -19,16 +20,44 @@ type conn struct {
 
 	// network is the network connection below it. Closing it ends everything that still waits.
 	network io.Closer
+	// life ends with Close, or with the first read that fails for good. Its cause is [net.ErrClosed] or the error of
+	// that read.
+	life context.Context //nolint:containedctx // It stands for the connection, not for a call.
+	// end ends life. Only the first error counts.
+	end context.CancelCauseFunc
+	// limit is the deadline of the writes.
+	limit atomic.Pointer[limit]
 	// closed tells whether Close has been called.
 	closed atomic.Bool
+	// read tells whether Read has been called.
+	read atomic.Bool
 }
 
 const (
-	// closeTime is how long Close waits for the server.
+	// closeTime is how long Close waits for the server, and a failed write for the reason of the server.
 	closeTime = time.Second
 	// readSize is how many bytes a read returns at most.
 	readSize = 4 << 10
 )
+
+// newConn returns the connection of a client.
+//
+// Parameters:
+//   - stream: the connection of the library.
+//   - network: the network connection below it.
+//
+// Returns:
+//   - *conn: the connection, without a deadline.
+func newConn(stream net.Conn, network io.Closer) *conn {
+	life, end := context.WithCancelCause(context.Background())
+	opened := &conn{
+		Conn: stream, network: network, life: life, end: end, limit: atomic.Pointer[limit]{}, closed: atomic.Bool{},
+		read: atomic.Bool{},
+	}
+	opened.limit.Store(&limit{at: time.Time{}, moved: make(chan struct{})})
+
+	return opened
+}
 
 // Close ends every read and write, and closes the connection. A server that does not agree to that within a second is
 // left behind, and the connection then ends in the background within a few seconds.
@@ -40,6 +69,8 @@ func (c *conn) Close() error {
 	if c.closed.Swap(true) {
 		return net.ErrClosed
 	}
+
+	c.end(net.ErrClosed)
 
 	closed := make(chan error, 1)
 
@@ -64,35 +95,22 @@ func (c *conn) Close() error {
 //
 // Returns:
 //   - int: the number of bytes.
-//   - error: the reason why the connection ended, or nil.
+//   - error: the reason why the connection ended, or nil. It is [io.EOF] when the server closed it in good order, and a
+//     [*CloseError] when it did so because of an error.
 func (c *conn) Read(buffer []byte) (int, error) {
+	c.read.Store(true)
+
 	// The library fills the buffer before it returns. With a large one, a message on a slow connection would look
 	// like a server that sends nothing.
-	return c.Conn.Read(buffer[:min(len(buffer), readSize)]) //nolint:wrapcheck // The caller compares it with io.EOF.
-}
+	count, err := c.Conn.Read(buffer[:min(len(buffer), readSize)])
+	if err != nil {
+		err = explain(err)
 
-// Write sends the bytes as a binary message, or as several messages of up to 16 KiB.
-//
-// Parameters:
-//   - packets: the bytes.
-//
-// Returns:
-//   - int: the number of bytes that it has sent.
-//   - error: the reason why the connection ended, or nil.
-func (c *conn) Write(packets []byte) (int, error) {
-	written := 0
-
-	// The library answers a ping of the server between two messages. It ends the connection when it cannot do so for
-	// five seconds.
-	for message := range slices.Chunk(packets, messageSize) {
-		sent, err := c.Conn.Write(message)
-
-		written += sent
-
-		if err != nil {
-			return written, err //nolint:wrapcheck // The error of a connection stays as it is.
+		// The connection survives a deadline that passes between two reads.
+		if !errors.Is(err, context.DeadlineExceeded) {
+			c.end(err)
 		}
 	}
 
-	return written, nil
+	return count, err
 }
