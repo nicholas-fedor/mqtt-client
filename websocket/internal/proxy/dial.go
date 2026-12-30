@@ -3,7 +3,7 @@
 
 //go:build !js
 
-package websocket
+package proxy
 
 import (
 	"cmp"

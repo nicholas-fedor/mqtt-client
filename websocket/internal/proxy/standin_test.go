@@ -3,7 +3,7 @@
 
 //go:build !js
 
-package websocket
+package proxy
 
 import (
 	"context"
@@ -40,9 +40,76 @@ func standInsFor(transport *http.Transport) int {
 	return count
 }
 
-// TestDialerSharesTheLimit proves that the limit of a transport for the connections to a host counts the attempts of
+// TestStandInEnds proves that no stand-in is left after a request that fails, that gets an answer or that hands over its
+// connection. Until the caller closes an answer, its connection counts for the limit of the transport.
+func TestStandInEnds(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		// answer is what the server says, or empty when nobody can connect to it.
+		answer string
+		// held is how many stand-ins are in use before the answer is closed.
+		held int
+	}{
+		"no connection": {"", 0},
+		"refusal":       {"HTTP/1.1 503 Busy\r\nContent-Length: 2\r\n\r\nno", 1},
+		"agreement":     {"HTTP/1.1 101 Switching\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				transport := &http.Transport{
+					Proxy: http.ProxyURL(nil),
+					DialContext: func(context.Context, string, string) (net.Conn, error) {
+						if test.answer == "" {
+							return nil, errStub
+						}
+
+						return answering(t, test.answer), nil
+					},
+				}
+
+				response, err := New(transport, nil).RoundTrip(get(t))
+				assert.Equal(t, test.held, standInsFor(transport))
+
+				if test.answer == "" {
+					require.ErrorIs(t, err, errStub)
+
+					return
+				}
+
+				require.NoError(t, err)
+				require.NoError(t, response.Body.Close())
+				assert.Zero(t, standInsFor(transport))
+			})
+		})
+	}
+}
+
+// TestStandInsShare proves that requests with the same transport and proxy share a stand-in, and that others do not.
+func TestStandInsShare(t *testing.T) {
+	t.Parallel()
+
+	stand := standIns{used: make(map[role]*standIn)}
+	first := role{settings: new(http.Transport), proxy: "http://a", tunnel: true}
+	other := role{settings: first.settings, proxy: "http://b", tunnel: true}
+
+	transport := stand.take(first)
+	assert.Same(t, transport, stand.take(first))
+	assert.NotSame(t, transport, stand.take(other))
+
+	for range 2 {
+		assert.Contains(t, stand.used, first)
+		stand.release(first)
+	}
+
+	assert.NotContains(t, stand.used, first)
+	assert.Contains(t, stand.used, other)
+}
+
+// TestTransportSharesTheLimit proves that the limit of a transport for the connections to a host counts the attempts of
 // all dial functions that use it. Each attempt takes a second.
-func TestDialerSharesTheLimit(t *testing.T) {
+func TestTransportSharesTheLimit(t *testing.T) {
 	t.Parallel()
 
 	const attempts = 3
@@ -69,7 +136,7 @@ func TestDialerSharesTheLimit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				server, requests, conns := serve(t, "mqtt")
+				server, requests, conns := serve(t)
 				far := server
 
 				first, err := test.proxy(nil)
@@ -113,16 +180,14 @@ func TestDialerSharesTheLimit(t *testing.T) {
 				}
 
 				assert.Equal(t, test.want, time.Since(begin))
-
-				assert.Zero(t, standInsFor(transport))
 			})
 		})
 	}
 }
 
-// TestDialerLimitsUntilTheAnswerEnds proves that a connection counts for the limit of the transport until the client
+// TestTransportLimitsUntilTheAnswerEnds proves that a connection counts for the limit of the transport until the client
 // has read the answer of a server that refuses. The answer takes a second.
-func TestDialerLimitsUntilTheAnswerEnds(t *testing.T) {
+func TestTransportLimitsUntilTheAnswerEnds(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		transport := settings(t, httptest.NewTestServer(t, http.HandlerFunc(
@@ -148,7 +213,7 @@ func TestDialerLimitsUntilTheAnswerEnds(t *testing.T) {
 		for range 2 {
 			attempts.Go(func() {
 				_, err := reach(t.Context(), "ws", transport)
-				assert.EqualError(t, err, "server refused the WebSocket connection: 503 Service Unavailable")
+				assert.ErrorContains(t, err, "503")
 			})
 			synctest.Wait()
 		}
@@ -156,14 +221,12 @@ func TestDialerLimitsUntilTheAnswerEnds(t *testing.T) {
 		attempts.Wait()
 		assert.Zero(t, <-dials)
 		assert.Equal(t, time.Second, <-dials)
-
-		assert.Zero(t, standInsFor(transport))
 	})
 }
 
-// TestDialerSharesNoConnection proves that an attempt that waits does not get the connection of another one, which can
+// TestTransportSharesNoConnection proves that an attempt that waits does not get the connection of another one, which can
 // go through another proxy.
-func TestDialerSharesNoConnection(t *testing.T) {
+func TestTransportSharesNoConnection(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		server := httptest.NewTestServer(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -179,7 +242,7 @@ func TestDialerSharesNoConnection(t *testing.T) {
 		for range 2 {
 			attempts.Go(func() {
 				_, err := reach(t.Context(), "ws", transport)
-				assert.EqualError(t, err, "server refused the WebSocket connection: 503 Service Unavailable")
+				assert.ErrorContains(t, err, "503")
 			})
 		}
 
@@ -188,9 +251,9 @@ func TestDialerSharesNoConnection(t *testing.T) {
 	})
 }
 
-// TestDialerEndsTheDial proves that a dial ends with its attempt. It would keep its place in the limit of the transport
+// TestTransportEndsTheDial proves that a dial ends with its attempt. It would keep its place in the limit of the transport
 // otherwise, and the next attempt could not dial.
-func TestDialerEndsTheDial(t *testing.T) {
+func TestTransportEndsTheDial(t *testing.T) {
 	t.Parallel()
 
 	tunnel := &url.URL{Scheme: "http", Host: "proxy.example.com"}

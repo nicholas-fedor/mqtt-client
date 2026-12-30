@@ -3,12 +3,10 @@
 
 //go:build !js
 
-package websocket
+package proxy
 
 import (
 	"context"
-	"crypto/tls"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -24,59 +22,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// relay returns the handler of a proxy that only knows tunnels, and the requests that it gets. Each tunnel leads to the
-// same server, which expects TLS on port 443. An interim answer comes before the final one.
-func relay(t *testing.T, server *httptest.Server) (http.Handler, <-chan *http.Request) {
-	t.Helper()
-
-	requests := make(chan *http.Request, maxRequests)
-	inside, ok := server.Client().Transport.(*http.Transport)
-	require.True(t, ok)
-
-	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		requests <- request
-
-		dial := inside.DialContext
-		if strings.HasSuffix(request.Host, ":443") {
-			dial = inside.DialTLSContext
-		}
-
-		far, err := dial(request.Context(), "tcp", request.Host)
-		if !assert.NoError(t, err) {
-			return
-		}
-
-		// The client runs TLS with the server, so the proxy needs the connection below it.
-		if secure, ok := far.(*tls.Conn); ok {
-			far = secure.NetConn()
-		}
-
-		near, _, err := http.NewResponseController(writer).Hijack()
-		if !assert.NoError(t, err) {
-			return
-		}
-
-		_, err = io.WriteString(near, "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 204 Tunnel\r\n\r\n")
-		assert.NoError(t, err)
-
-		go func() {
-			_, _ = io.Copy(far, near)
-			_ = far.Close()
-		}()
-
-		_, _ = io.Copy(near, far)
-		_ = near.Close()
-	}), requests
-}
-
-// reach connects to a server. The scheme is ws, or wss for TLS.
-func reach(ctx context.Context, scheme string, transport *http.Transport) (net.Conn, error) {
-	return Dialer(scheme+"://example.com/mqtt", Options{HTTPClient: &http.Client{Transport: transport}})(ctx, "", "")
-}
-
-// TestDialerTunnel proves that a connection goes through a tunnel of the proxy, with TLS or without. The server does
+// TestTunnel proves that a connection goes through a tunnel of the proxy, with TLS or without. The server does
 // not see the password for the proxy, and the end of the attempt does not end the connection.
-func TestDialerTunnel(t *testing.T) {
+func TestTunnel(t *testing.T) {
 	t.Parallel()
 
 	// Each scheme has the address that the client asks the proxy for.
@@ -84,7 +32,7 @@ func TestDialerTunnel(t *testing.T) {
 		t.Run(scheme, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				server, requests, conns := serve(t, "mqtt")
+				server, requests, conns := serve(t)
 				handler, tunnels := relay(t, server)
 				transport := settings(t, httptest.NewTestServer(t, handler), "http://user:secret@proxy.example.com")
 				transport.ProxyConnectHeader = http.Header{"X-Added": {"value"}}
@@ -124,49 +72,9 @@ func TestDialerTunnel(t *testing.T) {
 	}
 }
 
-// TestDialerTunnelRefused proves that the answer of a proxy decides whether another attempt follows, with TLS or
-// without, and that the error tells the proxy from the server.
-func TestDialerTunnelRefused(t *testing.T) {
-	t.Parallel()
-
-	for code, test := range map[int]struct {
-		// text is the end of the error.
-		text string
-		// permanent is whether the client gives up.
-		permanent bool
-	}{
-		http.StatusFound:             {"302 Found", true},
-		http.StatusProxyAuthRequired: {"407 Proxy Authentication Required", true},
-		http.StatusBadGateway:        {"502 Bad Gateway", false},
-	} {
-		t.Run(test.text, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				proxy := httptest.NewTestServer(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-					writer.WriteHeader(code)
-				}))
-
-				transport := settings(t, proxy, "http://proxy.example.com")
-				open := count(transport)
-
-				for _, scheme := range []string{"ws", "wss"} {
-					_, err := reach(t.Context(), scheme, transport)
-					require.EqualError(t, err, "HTTP request: proxy refused the tunnel: "+test.text)
-					assert.Equal(t, test.permanent, isPermanent(err))
-					assert.Zero(t, open.Load())
-
-					answer, ok := errors.AsType[*StatusError](err)
-					require.True(t, ok)
-					assert.Equal(t, code, answer.Code)
-				}
-			})
-		})
-	}
-}
-
-// TestDialerTunnelFunctions proves that the functions of the application for proxies take effect, and that their errors
+// TestTunnelFunctions proves that the functions of the application for proxies take effect, and that their errors
 // end the attempt.
-func TestDialerTunnelFunctions(t *testing.T) {
+func TestTunnelFunctions(t *testing.T) {
 	t.Parallel()
 
 	for name, change := range map[string]func(*http.Transport){
@@ -193,7 +101,7 @@ func TestDialerTunnelFunctions(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				server, _, _ := serve(t, "mqtt")
+				server, _, _ := serve(t)
 				handler, _ := relay(t, server)
 				transport := settings(t, httptest.NewTestServer(t, handler), "http://proxy.example.com")
 				change(transport)
@@ -205,12 +113,12 @@ func TestDialerTunnelFunctions(t *testing.T) {
 	}
 }
 
-// TestDialerTunnelHeader proves that the fields of the function take the place of the fixed ones. The proxy still gets
+// TestTunnelHeader proves that the fields of the function take the place of the fixed ones. The proxy still gets
 // one Host field, which names the server.
-func TestDialerTunnelHeader(t *testing.T) {
+func TestTunnelHeader(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		server, _, conns := serve(t, "mqtt")
+		server, _, conns := serve(t)
 		handler, tunnels := relay(t, server)
 		transport := settings(t, httptest.NewTestServer(t, handler), "http://proxy.example.com")
 		transport.ProxyConnectHeader = http.Header{"X-Fixed": {"value"}}
@@ -234,9 +142,9 @@ func TestDialerTunnelHeader(t *testing.T) {
 	})
 }
 
-// TestDialerTunnelCredentials proves that only the proxy gets the password for it from the fields of the request, in
+// TestTunnelCredentials proves that only the proxy gets the password for it from the fields of the request, in
 // any spelling. The settings for the proxy come first.
-func TestDialerTunnelCredentials(t *testing.T) {
+func TestTunnelCredentials(t *testing.T) {
 	t.Parallel()
 
 	usual := http.Header{"Proxy-Authorization": {"Basic usual"}}
@@ -267,15 +175,12 @@ func TestDialerTunnelCredentials(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				server, requests, conns := serve(t, "mqtt")
+				server, requests, conns := serve(t)
 				handler, tunnels := relay(t, server)
 				transport := settings(t, httptest.NewTestServer(t, handler), test.proxy)
 				transport.ProxyConnectHeader = test.fixed
 
-				conn, err := Dialer("ws://example.com/mqtt", Options{
-					Header:     test.request,
-					HTTPClient: &http.Client{Transport: transport},
-				})(t.Context(), "", "")
+				conn, err := reachWith(t.Context(), "ws", transport, test.request)
 				require.NoError(t, err)
 				assert.Equal(t, test.want, (<-tunnels).Header.Values("Proxy-Authorization"))
 				assert.Empty(t, (<-requests).Header.Values("Proxy-Authorization"))
@@ -286,8 +191,8 @@ func TestDialerTunnelCredentials(t *testing.T) {
 	}
 }
 
-// TestDialerTunnelTimeout proves that a proxy that does not answer costs no connection after the end of the attempt.
-func TestDialerTunnelTimeout(t *testing.T) {
+// TestTunnelTimeout proves that a proxy that does not answer costs no connection after the end of the attempt.
+func TestTunnelTimeout(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		left := make(chan struct{})
@@ -303,7 +208,7 @@ func TestDialerTunnelTimeout(t *testing.T) {
 		_, err := reach(ctx, "ws", settings(t, proxy, "http://proxy.example.com"))
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, 10*time.Second, time.Since(begin))
-		assert.False(t, isPermanent(err))
+		assert.False(t, Decides(err))
 
 		<-left
 
@@ -311,8 +216,8 @@ func TestDialerTunnelTimeout(t *testing.T) {
 	})
 }
 
-// TestDialerTunnelSilent proves that a proxy that does not answer ends an attempt without a limit of its own.
-func TestDialerTunnelSilent(t *testing.T) {
+// TestTunnelSilent proves that a proxy that does not answer ends an attempt without a limit of its own.
+func TestTunnelSilent(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		proxy := httptest.NewTestServer(t, http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
@@ -326,13 +231,13 @@ func TestDialerTunnelSilent(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.ErrorContains(t, err, "the proxy")
 		assert.Equal(t, time.Minute, time.Since(begin))
-		assert.False(t, isPermanent(err))
+		assert.False(t, Decides(err))
 		assert.Zero(t, open.Load())
 	})
 }
 
-// TestDialerTunnelBroken proves that another attempt follows when the connection to the proxy fails.
-func TestDialerTunnelBroken(t *testing.T) {
+// TestTunnelBroken proves that another attempt follows when the connection to the proxy fails.
+func TestTunnelBroken(t *testing.T) {
 	t.Parallel()
 
 	hangUp := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
@@ -381,10 +286,25 @@ func TestDialerTunnelBroken(t *testing.T) {
 				_, err := reach(t.Context(), "ws", transport)
 				require.ErrorIs(t, err, test.want)
 				require.ErrorContains(t, err, "the proxy")
-				assert.False(t, isPermanent(err))
+				assert.False(t, Decides(err))
 				assert.NotContains(t, err.Error(), "hidden")
 				assert.Zero(t, open.Load())
 			})
 		})
 	}
+}
+
+// TestTunnelRefused proves that the caller of the package supplies the error for a refusal, that an interim answer is
+// none, and that the connection to the proxy closes.
+func TestTunnelRefused(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		proxy := httptest.NewTestServer(t, say(t, "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 502 No\r\n\r\n"))
+		transport := settings(t, proxy, "http://proxy.example.com")
+		open := count(transport)
+
+		_, err := reach(t.Context(), "ws", transport)
+		require.ErrorIs(t, err, refused(http.StatusBadGateway))
+		assert.Zero(t, open.Load())
+	})
 }
