@@ -5,7 +5,6 @@ package mqtt
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -19,9 +18,7 @@ import (
 //   - error: the reason why the broker did not get the DISCONNECT packet, or nil. It is also nil when
 //     there is no connection.
 func (c *Client) Disconnect(ctx context.Context) error {
-	_, err := c.end(ctx, c.stop(ErrClosed), packet.NormalDisconnection, nil)
-
-	return err
+	return c.supervisor.Disconnect(ctx, packet.NormalDisconnection) //nolint:wrapcheck // The error says what failed.
 }
 
 // DisconnectWithWill is [Client.Disconnect], except that the broker publishes the will of the open
@@ -34,9 +31,7 @@ func (c *Client) Disconnect(ctx context.Context) error {
 //   - error: the reason why the broker did not get the DISCONNECT packet, or nil. 3.1.1 has no packet for
 //     this, so the client closes the connection, which has the same effect.
 func (c *Client) DisconnectWithWill(ctx context.Context) error {
-	_, err := c.end(ctx, c.stop(ErrClosed), packet.DisconnectWithWill, nil)
-
-	return err
+	return c.supervisor.Disconnect(ctx, packet.DisconnectWithWill) //nolint:wrapcheck // The error says what failed.
 }
 
 // EndSession is [Client.Disconnect], except that the broker and the client also forget the session.
@@ -50,127 +45,5 @@ func (c *Client) DisconnectWithWill(ctx context.Context) error {
 // Returns:
 //   - error: the reason why the session is still there, or nil.
 func (c *Client) EndSession(ctx context.Context) error {
-	c.mu.Lock()
-
-	c.ending++
-	c.mu.Unlock()
-
-	// The client has not stopped until then. The application can close the store after that.
-	defer func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-
-		c.ending--
-
-		c.conclude()
-	}()
-
-	var ended bool
-
-	line := c.stop(ErrClosed)
-	if line != nil {
-		var properties *packet.Properties
-
-		// In 5.0 the end of the connection can end the session.
-		if line.info.Version == V5 {
-			properties = new(packet.Properties)
-			properties.SessionExpiryInterval = new(uint32(0))
-		}
-
-		told, err := c.end(ctx, line, packet.NormalDisconnection, properties)
-		if err != nil && ctx.Err() != nil {
-			return fmt.Errorf("ending the session: %w", err)
-		}
-
-		// Another call can have ended the connection before, with a packet that leaves the session.
-		ended = told && properties != nil
-	}
-
-	err := c.await(ctx, c.occupy)
-	if err != nil {
-		return fmt.Errorf("ending the session: %w", err)
-	}
-	defer c.rest()
-
-	if !ended {
-		err = c.opener.Discard(ctx)
-		if err != nil {
-			return fmt.Errorf("ending the session: %w", err)
-		}
-	}
-
-	return c.session.Clear() //nolint:wrapcheck // The error says what failed.
-}
-
-// end ends the connection and waits until nobody is busy with the client, which is closed. It does not wait for a
-// call of EndSession that is busy after the connection.
-//
-// Parameters:
-//   - ctx: when it ends, the connection is closed at once.
-//   - line: the connection, or nil.
-//   - code: the reason code for the broker.
-//   - properties: the properties of the DISCONNECT packet, or nil.
-//
-// Returns:
-//   - bool: true when the connection ended with this reason code and these properties.
-//   - error: the reason why the broker did not get the DISCONNECT packet, the cause of the end of the context,
-//     or nil.
-func (c *Client) end(
-	ctx context.Context, line *line, code ReasonCode, properties *packet.Properties,
-) (bool, error) {
-	first := line != nil && line.transport.Leave(code, properties)
-	isOver := func() bool { return c.isOver(line) }
-
-	err := c.await(ctx, isOver)
-	if err != nil {
-		err = fmt.Errorf("waiting for the end of the connection: %w", err)
-	}
-
-	if line == nil {
-		return false, err
-	}
-
-	if err != nil {
-		line.transport.Close()
-
-		_ = c.await(context.WithoutCancel(ctx), isOver) //nolint:errcheck // Its context does not end.
-	}
-
-	failure := line.transport.Outcome()
-	if err != nil && failure != nil {
-		return false, fmt.Errorf("%w: %w", err, failure)
-	}
-
-	return first && failure == nil, failure //nolint:wrapcheck // The error says what failed.
-}
-
-// isOver reports whether a connection has ended and nobody is busy with it. The caller holds mu.
-//
-// Parameters:
-//   - line: the connection, or nil.
-//
-// Returns:
-//   - bool: true when it has. A call of EndSession can then be busy with another connection.
-func (c *Client) isOver(line *line) bool {
-	return !c.busy || line != nil && c.line != line && c.ending > 0
-}
-
-// stop closes the client, which ends every call that waits. Only the first call has an effect.
-//
-// Parameters:
-//   - reason: an [ErrClosed], which wraps the reason if there is one.
-//
-// Returns:
-//   - *line: the connection to end, or nil.
-func (c *Client) stop(reason error) *line {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.life.Err() == nil {
-		c.finish(reason)
-		c.session.Close(reason)
-		c.conclude()
-	}
-
-	return c.line
+	return c.supervisor.EndSession(ctx) //nolint:wrapcheck // The error says what failed.
 }

@@ -118,12 +118,14 @@ func TestTransportKeepsTheFarewell(t *testing.T) {
 
 	tests := []struct {
 		name string
-		next func(client *Client, broker *wire.Broker)
+		next func(ctx context.Context, client *Client, broker *wire.Broker)
 	}{
-		{"broker breaks the protocol", func(_ *Client, broker *wire.Broker) { broker.Send(pingReq) }},
+		{"broker breaks the protocol", func(_ context.Context, _ *Client, broker *wire.Broker) { broker.Send(pingReq) }},
 		{
 			"DisconnectWithWill",
-			func(client *Client, _ *wire.Broker) { client.line.transport.Leave(packet.DisconnectWithWill, nil) },
+			func(ctx context.Context, client *Client, _ *wire.Broker) {
+				start(func() error { return client.DisconnectWithWill(ctx) })
+			},
 		},
 	}
 
@@ -135,7 +137,7 @@ func TestTransportKeepsTheFarewell(t *testing.T) {
 				result := start(func() error { return client.Disconnect(t.Context()) })
 
 				synctest.Wait()
-				test.next(client, broker)
+				test.next(t.Context(), client, broker)
 				synctest.Wait()
 				broker.Expect(normalEnd)
 				broker.Close()

@@ -81,7 +81,7 @@ func (c *Client) Dropped() uint64 {
 //   - publish: the message.
 //   - received: the exchange of the message.
 func (c *Client) deliver(publish *packet.Publish, received *session.Delivery) {
-	c.config.Handler.Receive(c.stopped, newDelivery(c, publish, received))
+	c.config.Handler.Receive(c.supervisor.Stopped(), newDelivery(c, publish, received))
 }
 
 // Receive calls the function.

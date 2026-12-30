@@ -38,10 +38,5 @@ func (c *Client) Reauthenticate(ctx context.Context) error {
 		return fmt.Errorf("%w: no Authenticator", ErrConfig)
 	}
 
-	line, err := c.current()
-	if err != nil {
-		return err
-	}
-
-	return line.transport.Reauthenticate(ctx) //nolint:wrapcheck // It is the reason for the end.
+	return c.supervisor.Reauthenticate(ctx) //nolint:wrapcheck // The error says what failed.
 }

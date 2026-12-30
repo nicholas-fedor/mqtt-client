@@ -24,7 +24,7 @@ func TestOpenerRemembers(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			rig := newRig(t, "c", Config{})
-			first := rig.reach()
+			first := rig.reaching()
 
 			rig.answer(connect(packet.V5, "c"), refused311)
 			rig.answer(connect(packet.V311, "c"), accepted311)
@@ -33,7 +33,7 @@ func TestOpenerRemembers(t *testing.T) {
 			require.NoError(t, got.err)
 			assert.Equal(t, packet.V311, got.opened.Connect.Version)
 
-			next := rig.reopen(0)
+			next := rig.reopening(0)
 			rig.answer(connect(packet.V311, "c"), accepted311)
 			require.NoError(t, (<-next).err)
 		})
@@ -43,7 +43,7 @@ func TestOpenerRemembers(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			rig := newRig(t, "", Config{})
-			first := rig.reach()
+			first := rig.reaching()
 
 			rig.answer(
 				connect(packet.V5, ""),
@@ -54,7 +54,7 @@ func TestOpenerRemembers(t *testing.T) {
 			require.NoError(t, got.err)
 			assert.Equal(t, "chosen", got.opened.ClientID)
 
-			next := rig.reopen(0)
+			next := rig.reopening(0)
 			rig.answer(connect(packet.V5, "chosen"), accepted)
 			require.NoError(t, (<-next).err)
 		})
@@ -76,7 +76,7 @@ func TestOpenerVersions(t *testing.T) {
 		{both, []packet.Version{packet.V311, packet.V5}, packet.V311},
 		{[]packet.Version{packet.V311}, []packet.Version{packet.V311}, packet.V311},
 	} {
-		opener := &Opener{config: Config{Versions: test.allowed}, version: test.last}
+		opener := &opener{config: Config{Versions: test.allowed}, version: test.last}
 		assert.Equal(t, test.want, opener.versions(), "%+v", test)
 	}
 
@@ -91,6 +91,6 @@ func TestOpenerWaitsForTheAuthenticator(t *testing.T) {
 		rig := newRig(t, "", Config{Authenticator: stubAuthenticator{}})
 		require.NoError(t, rig.exchanger.Begin(t.Context()))
 
-		require.ErrorIs(t, (<-rig.reach()).err, os.ErrDeadlineExceeded)
+		require.ErrorIs(t, (<-rig.reaching()).err, os.ErrDeadlineExceeded)
 	})
 }

@@ -22,16 +22,12 @@ func TestOpenerDiscard(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		rig := newRig(t, "c", Config{})
-		discarded := make(chan error, 1)
+		discarded := start(func() error { return rig.discard(t.Context()) })
 
-		go func() { discarded <- rig.Discard(t.Context()) }()
-
-		broker := rig.answer(connectWith(packet.V5, 2, "c"), accepted)
-		broker.Expect(normalEnd)
-		broker.Close()
+		rig.visit()
 		require.NoError(t, <-discarded)
 
-		next := rig.reach()
+		next := rig.reaching()
 		rig.answer(connect(packet.V5, "c"), accepted)
 		require.NoError(t, (<-next).err)
 	})
@@ -41,8 +37,8 @@ func TestOpenerDiscard(t *testing.T) {
 func TestOpenerDiscardNothing(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, NewOpener(Config{Lasting: true}, "").Discard(t.Context()))
-	require.NoError(t, NewOpener(Config{}, "c").Discard(t.Context()))
+	require.NoError(t, newOpener(Config{Lasting: true}, "").discard(t.Context()))
+	require.NoError(t, newOpener(Config{}, "c").discard(t.Context()))
 }
 
 // TestOpenerReopen proves that the client tries again after every error, reports each one, and counts the failures
@@ -64,7 +60,7 @@ func TestOpenerReopen(t *testing.T) {
 
 				rig.failures = 3
 
-				next := rig.reopen(test.lasted)
+				next := rig.reopening(test.lasted)
 
 				rig.answer(connect(packet.V5, "c"), []byte{0x20, 3, 0, 0x87, 0})
 				rig.answer(connect(packet.V5, "c"), accepted)
@@ -95,7 +91,7 @@ func TestOpenerReopenStops(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				opened, err := newRig(t, "", test.config).Reopen(t.Context(), test.reason, 0)
+				opened, err := newRig(t, "", test.config).reopen(t.Context(), test.reason, 0)
 				assert.Nil(t, opened)
 				assert.Equal(t, test.reason, err)
 			})
@@ -119,7 +115,7 @@ func TestOpenerReopenEnds(t *testing.T) {
 
 				defer cancel()
 
-				opened, err := rig.Reopen(ctx, os.ErrClosed, 0)
+				opened, err := rig.reopen(ctx, os.ErrClosed, 0)
 				assert.Nil(t, opened)
 				require.ErrorIs(t, err, errStub)
 				assert.Empty(t, rig.reports)

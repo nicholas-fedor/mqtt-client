@@ -45,7 +45,7 @@ func Backoff(failures int, _ error) (time.Duration, bool) {
 //
 // Returns:
 //   - bool: true for an error of the network and for a broker that is too busy.
-func (o *Opener) isPassing(failure error) bool {
+func (o *opener) isPassing(failure error) bool {
 	_, code, refused := o.config.Inspect(failure)
 	if !refused {
 		network, ok := errors.AsType[*link.NetworkError](failure)
@@ -68,7 +68,7 @@ func (o *Opener) isPassing(failure error) bool {
 //
 // Returns:
 //   - bool: true when it has. The two would throw each other off in turn if this one came back.
-func (o *Opener) isTakeover(reason error) bool {
+func (o *opener) isTakeover(reason error) bool {
 	kind, code, refused := o.config.Inspect(reason)
 
 	return refused && kind == packet.TypeDisconnect && code == packet.SessionTakenOver

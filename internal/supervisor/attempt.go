@@ -22,7 +22,7 @@ var errUnknownSession = errors.New("broker resumed a session that the client doe
 //
 // Returns:
 //   - bool: true when the client has state for the session, or does without it.
-func (o *Opener) canResume() bool {
+func (o *opener) canResume() bool {
 	return o.config.AdoptSession || o.config.Session.Resumable()
 }
 
@@ -35,7 +35,7 @@ func (o *Opener) canResume() bool {
 // Returns:
 //   - *Admission: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (o *Opener) greet(ctx context.Context, connect *packet.Connect) (*Admission, error) {
+func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*Admission, error) {
 	opening, err := link.NewHandshake(connect, o.config.MaximumPacketSize, o.exchanger, o.config.Refusal)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // The error names the packet.
@@ -81,7 +81,7 @@ func (o *Opener) greet(ctx context.Context, connect *packet.Connect) (*Admission
 // Returns:
 //   - *Admission: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (o *Opener) negotiate(ctx context.Context) (*Admission, error) {
+func (o *opener) negotiate(ctx context.Context) (*Admission, error) {
 	prepared, err := o.config.Prepare(ctx)
 	if err != nil {
 		return nil, err
@@ -123,7 +123,7 @@ func (o *Opener) negotiate(ctx context.Context) (*Admission, error) {
 // Returns:
 //   - *Admission: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (o *Opener) open(
+func (o *opener) open(
 	ctx context.Context, version packet.Version, prepared func(request Request) *packet.Connect,
 ) (*Admission, error) {
 	opened, err := o.shake(ctx, version, prepared)
@@ -160,7 +160,7 @@ func (o *Opener) open(
 // Returns:
 //   - *Admission: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (o *Opener) shake(
+func (o *opener) shake(
 	ctx context.Context, version packet.Version, prepared func(request Request) *packet.Connect,
 ) (*Admission, error) {
 	connect := prepared(Request{ClientID: o.clientID, Version: version, Discard: o.visiting})
@@ -203,7 +203,7 @@ func (o *Opener) shake(
 //
 // Returns:
 //   - error: the error, which starts with the mistake if it is likely.
-func (o *Opener) suspect(mistake string, err error) error {
+func (o *opener) suspect(mistake string, err error) error {
 	ended, ok := errors.AsType[*link.NetworkError](err)
 	if !ok || !ended.EndedUnanswered || o.portFits {
 		return err
@@ -216,7 +216,7 @@ func (o *Opener) suspect(mistake string, err error) error {
 //
 // Returns:
 //   - []packet.Version: the versions. There is at least one.
-func (o *Opener) versions() []packet.Version {
+func (o *opener) versions() []packet.Version {
 	if o.version == 0 {
 		return o.config.Versions
 	}

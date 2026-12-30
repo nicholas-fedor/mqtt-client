@@ -33,34 +33,15 @@ func TestClientDisconnectWaitsForTheBroker(t *testing.T) {
 	})
 }
 
-// TestClientDisconnectGivesUp proves that Disconnect ends with its context, and without one after the
-// time that the broker has to react.
+// TestClientDisconnectGivesUp proves that Disconnect ends after the time that the broker has to react.
 func TestClientDisconnectGivesUp(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		client, _ := opened(t, Config{PingTimeout: 3 * time.Second}, accepted)
+		begin := time.Now()
 
-	t.Run("context", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			client, _ := opened(t, Config{}, accepted)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-
-			defer cancel()
-
-			err := client.Disconnect(ctx)
-			require.ErrorIs(t, err, context.DeadlineExceeded)
-			require.NoError(t, client.Err())
-		})
-	})
-
-	t.Run("silent broker", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			client, _ := opened(t, Config{PingTimeout: 3 * time.Second}, accepted)
-			begin := time.Now()
-
-			require.ErrorContains(t, client.Disconnect(t.Context()), "DISCONNECT")
-			assert.Equal(t, 3*time.Second, time.Since(begin))
-		})
+		require.ErrorContains(t, client.Disconnect(t.Context()), "DISCONNECT")
+		assert.Equal(t, 3*time.Second, time.Since(begin))
 	})
 }
 
@@ -99,23 +80,6 @@ func TestClientDisconnectDuringConnect(t *testing.T) {
 			})
 		})
 	}
-}
-
-// TestClientDisconnectDoesNotWaitForever proves that Disconnect ends with its context while an attempt
-// to connect does not end.
-func TestClientDisconnectDoesNotWaitForever(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		client := clientFor(t, wire.NewNetwork(t), Config{})
-		_, err := client.claim(t.Context())
-		require.NoError(t, err)
-
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
-
-		require.ErrorIs(t, client.Disconnect(ctx), context.DeadlineExceeded)
-		client.rest()
-	})
 }
 
 // TestClientDisconnectWithWillDuringAWrite proves that a write that DisconnectWithWill cuts short in
@@ -343,36 +307,6 @@ func TestEndSessionDuringDisconnect(t *testing.T) {
 	})
 }
 
-// TestDisconnectDuringEndSession proves that Disconnect does not wait for a call of EndSession that gets busy with
-// the client as soon as the connection has ended.
-func TestDisconnectDuringEndSession(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		client, broker := opened(t, Config{}, accepted)
-
-		client.mu.Lock()
-		client.ending++
-		client.mu.Unlock()
-
-		left := start(func() error { return client.Disconnect(t.Context()) })
-
-		broker.Expect(normalEnd)
-		synctest.Wait()
-
-		busy := start(func() error { return client.await(t.Context(), client.occupy) })
-
-		synctest.Wait()
-		broker.Close()
-		require.NoError(t, <-busy)
-		require.NoError(t, <-left)
-
-		client.mu.Lock()
-		client.ending--
-		client.mu.Unlock()
-		client.rest()
-	})
-}
-
 // TestEndSessionInAHandler proves that a handler can end the session with its own context, also when that takes
 // another connection. The client has not stopped before the store is empty.
 func TestEndSessionInAHandler(t *testing.T) {
@@ -415,37 +349,17 @@ func TestEndSessionInAHandler(t *testing.T) {
 // client keeps its session then.
 func TestEndSessionGivesUp(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := new(memory)
+		client, network, result := connecting(t, lasting(Config{Store: store}))
+		accept(t, network, result, accepted)
+		synctest.Wait()
 
-	t.Run("attempt to connect", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			client := clientFor(t, wire.NewNetwork(t), lasting(Config{}))
-			_, err := client.claim(t.Context())
-			require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
 
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-
-			require.ErrorIs(t, client.EndSession(ctx), context.DeadlineExceeded)
-			client.rest()
-			<-client.Done()
-		})
-	})
-
-	t.Run("silent broker", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			store := new(memory)
-			client, network, result := connecting(t, lasting(Config{Store: store}))
-			accept(t, network, result, accepted)
-			synctest.Wait()
-
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-
-			require.ErrorIs(t, client.EndSession(ctx), context.DeadlineExceeded)
-			<-client.Done()
-			assert.Equal(t, []string{"client"}, store.keys())
-		})
+		require.ErrorIs(t, client.EndSession(ctx), context.DeadlineExceeded)
+		<-client.Done()
+		assert.Equal(t, []string{"client"}, store.keys())
 	})
 }

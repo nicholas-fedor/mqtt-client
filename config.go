@@ -361,3 +361,12 @@ func (c *Config) sendMaximum(version Version) uint16 {
 		return math.MaxUint16
 	}
 }
+
+// NoRetry is the [Config.Retry] that never tries again. A lost connection then stops the client.
+//
+// Returns:
+//   - [time.Duration]: 0.
+//   - bool: false.
+func NoRetry(int, error) (time.Duration, bool) {
+	return 0, false
+}
