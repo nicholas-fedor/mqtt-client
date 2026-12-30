@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add ErrRequestTooLarge for a request above the size limit by @nicholas-fedor in [#80](https://github.com/nicholas-fedor/mqtt-client/pull/80)
 - **websocket:** Add CloseError with the close reason of the server by @nicholas-fedor in [#74](https://github.com/nicholas-fedor/mqtt-client/pull/74)
 - Add IsTemporary for retry decisions by @nicholas-fedor in [#72](https://github.com/nicholas-fedor/mqtt-client/pull/72)
 
