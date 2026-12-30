@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Move the queue of received messages to internal/inbox by @nicholas-fedor in [#62](https://github.com/nicholas-fedor/mqtt-client/pull/62)
 - Move the connection code to internal/link by @nicholas-fedor in [#60](https://github.com/nicholas-fedor/mqtt-client/pull/60)
 - Decouple the connection code from the client by @nicholas-fedor in [#58](https://github.com/nicholas-fedor/mqtt-client/pull/58)
 - Move the shared session to internal/session by @nicholas-fedor in [#56](https://github.com/nicholas-fedor/mqtt-client/pull/56)
