@@ -61,8 +61,6 @@ type Transport struct {
 
 // Config holds what a transport has to know about the client and the connection.
 type Config struct {
-	// Session holds what the client and the broker exchange.
-	Session *session.Session
 	// Receive takes a message of the broker. It must not wait. Its error is the reason why the connection has to end.
 	Receive func(publish *packet.Publish) error
 	// Terms holds what the session has to know about the connection.
@@ -82,16 +80,17 @@ const drainTime = time.Second
 //
 // Parameters:
 //   - opened: the handshake with which the broker accepted the client.
+//   - shared: holds what the client and the broker exchange.
 //   - config: what the transport has to know.
 //
 // Returns:
 //   - *Transport: the transport. The caller has to run it.
-func NewTransport(opened *Handshake, config Config) *Transport {
+func NewTransport(opened *Handshake, shared *session.Session, config Config) *Transport {
 	stream := opened.stream
 	life, finish := context.WithCancelCause(context.Background())
 	open, shut := context.WithCancelCause(life)
 	transport := &Transport{
-		life: life, open: open, stream: stream, exchanger: opened.exchanger, session: config.Session,
+		life: life, open: open, stream: stream, exchanger: opened.exchanger, session: shared,
 		receive: config.Receive, refusal: opened.refusal, terms: config.Terms, finish: finish, shut: shut, alarm: nil,
 		challenges: nil, drained: make(chan struct{}), failure: nil, outgoing: nil, farewell: nil,
 		keepAlive: newKeepAlive(stream.written, config.KeepAlive, config.PingTimeout), closeAt: 0, mu: sync.Mutex{},
@@ -190,6 +189,14 @@ func (t *Transport) Run() error {
 	t.session.End(reason)
 
 	return reason
+}
+
+// Version returns the version of the connection.
+//
+// Returns:
+//   - packet.Version: the version.
+func (t *Transport) Version() packet.Version {
+	return t.terms.Version
 }
 
 // check keeps the connection alive, or closes it when its time is over. The alarm calls it.

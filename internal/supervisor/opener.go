@@ -16,7 +16,7 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// Config holds what an opener needs from the client.
+// Config holds what it takes to open the connections of a client.
 type Config struct {
 	// Authenticator runs an enhanced authentication, or is nil.
 	Authenticator link.Authenticator
@@ -75,8 +75,8 @@ type Admission struct {
 	ClientID string
 }
 
-// Opener opens the connections of a client. Only one goroutine at a time can use it.
-type Opener struct {
+// opener opens the connections of a client. Only one goroutine at a time can use it.
+type opener struct {
 	// exchanger runs the enhanced authentications, or is nil.
 	exchanger *link.Exchanger
 	// clientID is the client identifier, or empty while nobody has chosen one.
@@ -93,35 +93,35 @@ type Opener struct {
 	visiting bool
 }
 
-// NewOpener returns the opener of a client that has not been connected yet.
+// newOpener returns the opener of a client that has not been connected yet.
 //
 // Parameters:
 //   - config: the values and functions of the client.
 //   - clientID: the client identifier, or empty while nobody has chosen one.
 //
 // Returns:
-//   - *Opener: the opener.
-func NewOpener(config Config, clientID string) *Opener {
-	opener := &Opener{
+//   - *opener: the opener.
+func newOpener(config Config, clientID string) *opener {
+	opening := &opener{
 		exchanger: nil, clientID: clientID, config: config, failures: 0, version: 0, portFits: false,
 		visiting: false,
 	}
 
 	if config.Authenticator != nil {
-		opener.exchanger = link.NewExchanger(config.Authenticator)
+		opening.exchanger = link.NewExchanger(config.Authenticator)
 	}
 
-	return opener
+	return opening
 }
 
-// Discard has the broker discard the session, if the client can have one. It opens a connection for that.
+// discard has the broker discard the session, if the client can have one. It opens a connection for that.
 //
 // Parameters:
 //   - ctx: bounds the call.
 //
 // Returns:
 //   - error: the reason why there was no such connection, or nil.
-func (o *Opener) Discard(ctx context.Context) error {
+func (o *opener) discard(ctx context.Context) error {
 	if !o.config.Lasting || o.clientID == "" {
 		return nil
 	}
@@ -130,7 +130,7 @@ func (o *Opener) Discard(ctx context.Context) error {
 
 	defer func() { o.visiting = false }()
 
-	visit, err := o.Reach(ctx)
+	visit, err := o.reach(ctx)
 	if err != nil {
 		return err
 	}
@@ -140,7 +140,73 @@ func (o *Opener) Discard(ctx context.Context) error {
 	return nil
 }
 
-// Reach opens a connection. It tries again after an error that can go away on its own.
+// establish opens a connection in the time for one attempt.
+//
+// Parameters:
+//   - ctx: bounds the attempt too. It also ends with the client.
+//
+// Returns:
+//   - *Admission: the connection.
+//   - error: the reason why there is no connection, or nil. After the end of the context it wraps the
+//     cause of that end too.
+func (o *opener) establish(ctx context.Context) (*Admission, error) {
+	timeout := o.config.Timeout
+
+	ctx, stop := context.WithTimeoutCause(
+		ctx, timeout, fmt.Errorf("no connection after %s: %w", timeout, os.ErrDeadlineExceeded),
+	)
+	defer stop()
+
+	opened, err := o.negotiate(ctx)
+	if err == nil {
+		o.clientID = opened.ClientID
+		o.version = opened.Connect.Version
+
+		return opened, nil
+	}
+
+	if ctx.Err() != nil {
+		err = fmt.Errorf("%w: %w", context.Cause(ctx), err)
+	}
+
+	o.config.Session.Fail(err)
+
+	return nil, err
+}
+
+// flush stores what the application has acknowledged, and reports an error of the store.
+func (o *opener) flush() {
+	err := o.config.Session.Flush()
+	if err != nil {
+		o.config.Report(err)
+	}
+}
+
+// pause waits before the next attempt to connect. It stores what the application acknowledges in the meantime.
+//
+// Parameters:
+//   - ctx: ends the wait early.
+//   - wait: the time to wait.
+//
+// Returns:
+//   - error: the cause of the end of the context, or nil.
+func (o *opener) pause(ctx context.Context, wait time.Duration) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-o.config.Session.Woken():
+			o.flush()
+		case <-timer.C:
+			return nil
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+}
+
+// reach opens a connection. It tries again after an error that can go away on its own.
 //
 // Parameters:
 //   - ctx: bounds all attempts. It also ends with the client.
@@ -148,7 +214,7 @@ func (o *Opener) Discard(ctx context.Context) error {
 // Returns:
 //   - *Admission: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (o *Opener) Reach(ctx context.Context) (*Admission, error) {
+func (o *opener) reach(ctx context.Context) (*Admission, error) {
 	for o.failures = 0; ; {
 		opened, failure := o.establish(ctx)
 		if failure == nil {
@@ -173,7 +239,7 @@ func (o *Opener) Reach(ctx context.Context) (*Admission, error) {
 	}
 }
 
-// Reopen opens the next connection after the end of one. It tries again after every error, because the broker has
+// reopen opens the next connection after the end of one. It tries again after every error, because the broker has
 // accepted the client before.
 //
 // Parameters:
@@ -184,7 +250,7 @@ func (o *Opener) Reach(ctx context.Context) (*Admission, error) {
 // Returns:
 //   - *Admission: the connection.
 //   - error: the last failure when there is no other attempt, the cause of the end of the context, or nil.
-func (o *Opener) Reopen(ctx context.Context, reason error, lasted time.Duration) (*Admission, error) {
+func (o *opener) reopen(ctx context.Context, reason error, lasted time.Duration) (*Admission, error) {
 	if lasted >= steadyTime {
 		o.failures = 0
 	}
@@ -215,67 +281,6 @@ func (o *Opener) Reopen(ctx context.Context, reason error, lasted time.Duration)
 	return nil, context.Cause(ctx)
 }
 
-// establish opens a connection in the time for one attempt.
-//
-// Parameters:
-//   - ctx: bounds the attempt too. It also ends with the client.
-//
-// Returns:
-//   - *Admission: the connection.
-//   - error: the reason why there is no connection, or nil. After the end of the context it wraps the
-//     cause of that end too.
-func (o *Opener) establish(ctx context.Context) (*Admission, error) {
-	timeout := o.config.Timeout
-
-	ctx, stop := context.WithTimeoutCause(
-		ctx, timeout, fmt.Errorf("no connection after %s: %w", timeout, os.ErrDeadlineExceeded),
-	)
-	defer stop()
-
-	opened, err := o.negotiate(ctx)
-	if err == nil {
-		o.clientID = opened.ClientID
-		o.version = opened.Connect.Version
-
-		return opened, nil
-	}
-
-	if ctx.Err() != nil {
-		err = fmt.Errorf("%w: %w", context.Cause(ctx), err)
-	}
-
-	o.config.Session.Fail(err)
-
-	return nil, err
-}
-
-// pause waits before the next attempt to connect. It stores what the application acknowledges in the meantime.
-//
-// Parameters:
-//   - ctx: ends the wait early.
-//   - wait: the time to wait.
-//
-// Returns:
-//   - error: the cause of the end of the context, or nil.
-func (o *Opener) pause(ctx context.Context, wait time.Duration) error {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-
-	for {
-		select {
-		case <-o.config.Session.Woken():
-			err := o.config.Session.Flush()
-			if err != nil {
-				o.config.Report(err)
-			}
-		case <-timer.C:
-			return nil
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		}
-	}
-}
-
 // retry counts a failure and decides whether there is another attempt to connect.
 //
 // Parameters:
@@ -284,7 +289,7 @@ func (o *Opener) pause(ctx context.Context, wait time.Duration) error {
 // Returns:
 //   - [time.Duration]: the wait before the attempt.
 //   - bool: false when there is no other attempt.
-func (o *Opener) retry(failure error) (time.Duration, bool) {
+func (o *opener) retry(failure error) (time.Duration, bool) {
 	o.failures++
 
 	if o.isTakeover(failure) {

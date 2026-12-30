@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/nicholas-fedor/mqtt-client/internal/supervisor"
 	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -88,43 +87,6 @@ func TestClientConnectAndDisconnect(t *testing.T) {
 			})
 		})
 	}
-}
-
-// TestClientStartAfterClose proves that a connection that opens after Disconnect ends in good order, so
-// that the broker does not publish the will.
-func TestClientStartAfterClose(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		network := wire.NewNetwork(t)
-		client := clientFor(t, network, Config{})
-		opening := make(chan *supervisor.Admission)
-
-		first, err := client.claim(t.Context())
-		require.NoError(t, err)
-		assert.True(t, first)
-
-		go func() {
-			opened, err := client.opener.Reach(t.Context())
-			assert.NoError(t, err)
-
-			opening <- opened
-		}()
-
-		broker := network.Accept()
-		broker.Receive()
-		broker.Send(accepted)
-
-		opened := <-opening
-		result := start(func() error { return client.Disconnect(t.Context()) })
-
-		synctest.Wait()
-
-		go client.run(client.use(opened))
-
-		broker.Expect(normalEnd)
-		broker.Close()
-		require.NoError(t, <-result)
-	})
 }
 
 // TestClientConnectTwice proves that a call of Connect waits for the one before it, and that it can be

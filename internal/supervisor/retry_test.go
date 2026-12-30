@@ -50,7 +50,7 @@ func TestBackoff(t *testing.T) {
 func TestOpenerIsPassing(t *testing.T) {
 	t.Parallel()
 
-	opener := NewOpener(Config{Inspect: inspect}, "")
+	opener := newOpener(Config{Inspect: inspect}, "")
 
 	for code, passing := range map[packet.ReasonCode]bool{
 		packet.ServerUnavailable: true, packet.ServerBusy: true, packet.QuotaExceeded: true,
@@ -69,7 +69,7 @@ func TestOpenerIsPassing(t *testing.T) {
 func TestOpenerIsTakeover(t *testing.T) {
 	t.Parallel()
 
-	opener := NewOpener(Config{Inspect: inspect}, "")
+	opener := newOpener(Config{Inspect: inspect}, "")
 
 	lost := func(kind packet.Type, code packet.ReasonCode) error {
 		return fmt.Errorf("lost: %w", &refusal{kind: kind, code: code})

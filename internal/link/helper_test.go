@@ -92,8 +92,8 @@ func running(t *testing.T) (*Transport, *wire.Broker, <-chan error) {
 	broker.Send(accepted)
 	require.NoError(t, <-result)
 
-	transport := NewTransport(opening, Config{
-		Session:     session.New(session.Hooks{Refusal: refuse, Report: func(error) {}}, 1<<20, nil),
+	shared := session.New(session.Hooks{Refusal: refuse, Report: func(error) {}}, 1<<20, nil)
+	transport := NewTransport(opening, shared, Config{
 		Receive:     func(*packet.Publish) error { return nil },
 		Terms:       session.Terms{Version: packet.V5},
 		PingTimeout: 10 * time.Second,
