@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add IsTemporary for retry decisions by @nicholas-fedor in [#72](https://github.com/nicholas-fedor/mqtt-client/pull/72)
+
 ### Changed
 
 - **websocket:** Move the proxy code to an internal package by @nicholas-fedor in [#70](https://github.com/nicholas-fedor/mqtt-client/pull/70)
