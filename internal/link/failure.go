@@ -17,6 +17,13 @@ type permanentError interface {
 	Permanent() bool
 }
 
+// LostError is the end of a connection for another reason than a request of the application. It is an
+// [ErrConnectionLost].
+type LostError struct {
+	// Err is the reason.
+	Err error
+}
+
 // NetworkError is an error of the network or of the dial function, or a broker that does not answer. As a rule, the
 // next attempt to connect can succeed without a change by anyone.
 type NetworkError struct {
@@ -53,6 +60,22 @@ var (
 //     failure.
 func IsPlainClose(reason error) bool {
 	return reason == ErrClosed //nolint:errorlint,err113 // Only the bare error says that there is no failure.
+}
+
+// Error describes the error.
+//
+// Returns:
+//   - string: the text of [ErrConnectionLost] and of the reason.
+func (l *LostError) Error() string {
+	return ErrConnectionLost.Error() + ": " + l.Err.Error()
+}
+
+// Unwrap returns the errors that it stands for.
+//
+// Returns:
+//   - []error: [ErrConnectionLost] and the reason.
+func (l *LostError) Unwrap() []error {
+	return []error{ErrConnectionLost, l.Err}
 }
 
 // Error describes the error.

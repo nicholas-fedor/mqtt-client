@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"testing"
 	"time"
 
@@ -40,6 +41,13 @@ type client struct {
 	rig *rig
 	// events holds the calls of the hooks.
 	events []string
+}
+
+// brokenConn is a network connection whose reads end with a saved error.
+type brokenConn struct {
+	net.Conn
+
+	failure error
 }
 
 // refusal is a refusal by the broker.
@@ -76,6 +84,16 @@ func (stubAuthenticator) Method() string { return "STUB" }
 
 // Start returns the first data.
 func (stubAuthenticator) Start(context.Context) ([]byte, error) { return nil, nil }
+
+// Read reads from the connection.
+func (b *brokenConn) Read(buffer []byte) (int, error) {
+	count, err := b.Conn.Read(buffer)
+	if err != nil {
+		err = b.failure
+	}
+
+	return count, err
+}
 
 // Error describes the refusal.
 func (r *refusal) Error() string { return fmt.Sprintf("refused: %s %s", r.kind, r.code) }

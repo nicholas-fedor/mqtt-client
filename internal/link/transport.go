@@ -231,7 +231,7 @@ func (t *Transport) checkAlive() bool {
 
 	if wait == 0 {
 		// The end can be decided already, for a reason that let the connection stay open until now.
-		t.decide(cmp.Or(context.Cause(t.open), lost(errSilent)), nil)
+		t.decide(cmp.Or(context.Cause(t.open), error(&LostError{Err: errSilent})), nil)
 
 		return false
 	}
@@ -299,7 +299,7 @@ func (t *Transport) end(reason error, farewell []byte) bool {
 // Parameters:
 //   - failure: the error.
 func (t *Transport) fail(failure error) {
-	t.end(lost(failure), t.stream.lastWords(failure))
+	t.end(&LostError{Err: failure}, t.stream.lastWords(failure))
 }
 
 // handle acts on a packet of the broker.
@@ -373,15 +373,4 @@ func (t *Transport) read() {
 
 	// The broker can be busy sending, and must get to read the DISCONNECT packet.
 	_, _ = io.Copy(io.Discard, t.stream.conn) //nolint:errcheck // The connection has ended either way.
-}
-
-// lost describes the error that ends a connection.
-//
-// Parameters:
-//   - failure: the error.
-//
-// Returns:
-//   - error: an [ErrConnectionLost] that wraps the error.
-func lost(failure error) error {
-	return fmt.Errorf("%w: %w", ErrConnectionLost, failure)
 }

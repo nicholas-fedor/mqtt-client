@@ -6,6 +6,7 @@ package supervisor
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -31,9 +32,8 @@ type Config struct {
 	Prepare func(ctx context.Context) (func(request Request) *packet.Connect, error)
 	// Refusal returns the error for a refusal by the broker.
 	Refusal session.Refusal
-	// Inspect returns the type of the packet and the reason code of a refusal by the broker, also of one that another
-	// error wraps. It returns false for every other error.
-	Inspect func(failure error) (packet.Type, packet.ReasonCode, bool)
+	// Inspect tells a refusal by the broker from other errors.
+	Inspect Inspect
 	// Report takes an error that no call returns. It must not wait.
 	Report func(failure error)
 	// Retry decides whether there is another attempt after a number of failures in a row, and how long to wait.
@@ -51,6 +51,10 @@ type Config struct {
 	// AdoptSession lets the client go on with a session that it does not know.
 	AdoptSession bool
 }
+
+// Inspect returns the type of the packet and the reason code of a refusal by the broker, also of one that another error
+// wraps. It returns false for every other error.
+type Inspect func(failure error) (packet.Type, packet.ReasonCode, bool)
 
 // Request says what a CONNECT packet is for.
 type Request struct {
@@ -169,6 +173,10 @@ func (o *opener) establish(ctx context.Context) (*Admission, error) {
 		err = fmt.Errorf("%w: %w", context.Cause(ctx), err)
 	}
 
+	if errors.Is(err, link.ErrConnectionLost) {
+		err = &attemptError{err: err}
+	}
+
 	o.config.Session.Fail(err)
 
 	return nil, err
@@ -221,7 +229,7 @@ func (o *opener) reach(ctx context.Context) (*Admission, error) {
 			return opened, nil
 		}
 
-		if ctx.Err() != nil || !o.isPassing(failure) {
+		if ctx.Err() != nil || !IsTemporary(failure, o.config.Inspect) {
 			return nil, failure
 		}
 
@@ -292,7 +300,7 @@ func (o *opener) reopen(ctx context.Context, reason error, lasted time.Duration)
 func (o *opener) retry(failure error) (time.Duration, bool) {
 	o.failures++
 
-	if o.isTakeover(failure) {
+	if isTakeover(failure, o.config.Inspect) {
 		return 0, false
 	}
 

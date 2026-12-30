@@ -24,6 +24,11 @@ func (permanentError) Error() string { return "permanent" }
 // Permanent reports that the error is permanent.
 func (permanentError) Permanent() bool { return true }
 
+// lost returns the reason for the end of a connection that a packet of the broker ended.
+func lost(kind packet.Type, code packet.ReasonCode) error {
+	return &link.LostError{Err: &refusal{kind: kind, code: code}}
+}
+
 // TestBackoff proves that the wait doubles up to a minute, and that up to half of it is left to chance.
 func TestBackoff(t *testing.T) {
 	t.Parallel()
@@ -46,37 +51,77 @@ func TestBackoff(t *testing.T) {
 	}
 }
 
-// TestOpenerIsPassing proves which errors can go away on their own.
-func TestOpenerIsPassing(t *testing.T) {
+// TestIsTemporary proves which errors can go away on their own.
+func TestIsTemporary(t *testing.T) {
 	t.Parallel()
 
-	opener := newOpener(Config{Inspect: inspect}, "")
-
-	for code, passing := range map[packet.ReasonCode]bool{
+	for code, temporary := range map[packet.ReasonCode]bool{
 		packet.ServerUnavailable: true, packet.ServerBusy: true, packet.QuotaExceeded: true,
 		packet.ConnectionRateExceeded: true, packet.NotAuthorized: false, packet.Banned: false,
 		packet.UseAnotherServer: false,
 	} {
-		assert.Equal(t, passing, opener.isPassing(&refusal{kind: packet.TypeConnAck, code: code}), "%+v", code)
+		assert.Equal(t, temporary, IsTemporary(&refusal{kind: packet.TypeConnAck, code: code}, inspect), "%+v", code)
 	}
 
-	assert.True(t, opener.isPassing(fmt.Errorf("attempt: %w", &link.NetworkError{Err: errStub})))
-	assert.False(t, opener.isPassing(&link.NetworkError{Err: permanentError{}}))
-	assert.False(t, opener.isPassing(errStub))
+	assert.True(t, IsTemporary(fmt.Errorf("attempt: %w", &link.NetworkError{Err: errStub}), inspect))
+	assert.False(t, IsTemporary(&link.NetworkError{Err: permanentError{}}, inspect))
+	assert.False(t, IsTemporary(errStub, inspect))
+	assert.False(t, IsTemporary(nil, inspect))
 }
 
-// TestOpenerIsTakeover proves that only a DISCONNECT packet tells of another client.
-func TestOpenerIsTakeover(t *testing.T) {
+// TestIsTemporaryAfterALoss proves that a lost connection can come back whatever the broker said, unless another client
+// has taken over.
+func TestIsTemporaryAfterALoss(t *testing.T) {
 	t.Parallel()
 
-	opener := newOpener(Config{Inspect: inspect}, "")
+	refused := lost(packet.TypeDisconnect, packet.NotAuthorized)
 
-	lost := func(kind packet.Type, code packet.ReasonCode) error {
-		return fmt.Errorf("lost: %w", &refusal{kind: kind, code: code})
+	for name, test := range map[string]struct {
+		failure error
+		want    bool
+	}{
+		"no reason":                        {link.ErrConnectionLost, true},
+		"not authorized":                   {refused, true},
+		"taken over":                       {lost(packet.TypeDisconnect, packet.SessionTakenOver), false},
+		"failed attempt of another client": {&link.LostError{Err: &attemptError{err: refused}}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, test.want, IsTemporary(test.failure, inspect))
+		})
 	}
+}
 
-	assert.True(t, opener.isTakeover(lost(packet.TypeDisconnect, packet.SessionTakenOver)))
-	assert.False(t, opener.isTakeover(lost(packet.TypeConnAck, packet.SessionTakenOver)))
-	assert.False(t, opener.isTakeover(lost(packet.TypeDisconnect, packet.ServerBusy)))
-	assert.False(t, opener.isTakeover(errStub))
+// TestIsTemporaryAfterALossElsewhere proves that the error of an attempt keeps its say when it wraps the lost connection
+// of another client.
+func TestIsTemporaryAfterALossElsewhere(t *testing.T) {
+	t.Parallel()
+
+	refused := lost(packet.TypeDisconnect, packet.NotAuthorized)
+
+	for name, test := range map[string]struct {
+		failure error
+		want    bool
+	}{
+		"dial error":           {&link.NetworkError{Err: link.ErrConnectionLost}, true},
+		"permanent dial error": {&link.NetworkError{Err: fmt.Errorf("%w: %w", permanentError{}, refused)}, false},
+		"refused dial":         {&link.NetworkError{Err: refused}, false},
+		"credentials":          {refused, false},
+		"attempt inside":       {&link.LostError{Err: &attemptError{err: refused}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, test.want, IsTemporary(&attemptError{err: test.failure}, inspect))
+		})
+	}
+}
+
+// TestIsTakeover proves that only a DISCONNECT packet tells of another client.
+func TestIsTakeover(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, isTakeover(lost(packet.TypeDisconnect, packet.SessionTakenOver), inspect))
+	assert.False(t, isTakeover(lost(packet.TypeConnAck, packet.SessionTakenOver), inspect))
+	assert.False(t, isTakeover(lost(packet.TypeDisconnect, packet.ServerBusy), inspect))
+	assert.False(t, isTakeover(errStub, inspect))
 }

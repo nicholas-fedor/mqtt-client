@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // stubError is an error of a dial function that says whether it is permanent.
@@ -20,6 +21,16 @@ func (p stubError) Error() string { return "stub" }
 
 // Permanent tells what the test wants.
 func (p stubError) Permanent() bool { return bool(p) }
+
+// TestLostError proves that a lost connection tells its reason.
+func TestLostError(t *testing.T) {
+	t.Parallel()
+
+	failure := &LostError{Err: errStub}
+	require.ErrorIs(t, failure, ErrConnectionLost)
+	require.ErrorIs(t, failure, errStub)
+	assert.EqualError(t, failure, "connection lost: "+errStub.Error())
+}
 
 // TestNetworkErrorIsFinal proves that the dial function has the first say about another attempt, and TLS the next.
 func TestNetworkErrorIsFinal(t *testing.T) {

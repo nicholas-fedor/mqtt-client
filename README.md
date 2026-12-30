@@ -72,7 +72,7 @@ defer client.Disconnect(context.Background())
 
 - Without a port, the address uses 1883, or 8883 with TLS.
 - `Connect` returns at once when the broker refuses the client, for example for a wrong password. It keeps trying after a network error until the context ends.
-- The wait between two attempts grows from a second to a minute. `Retry` takes a function that decides otherwise. With `mqtt.NoRetry` the client tries only once, and a lost connection stops it.
+- The wait between two attempts grows from a second to a minute. `Retry` takes a function that decides otherwise. `mqtt.IsTemporary` tells it whether a failure can go away on its own. With `mqtt.NoRetry` the client tries only once, and a lost connection stops it.
 - `Credentials` takes a function in place of a fixed name and password. The client calls it for every connection, so it can supply a fresh token.
 
 ### Publishing

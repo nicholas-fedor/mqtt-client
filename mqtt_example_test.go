@@ -182,6 +182,26 @@ func ExampleDelivery_Ack() { //nolint:testableexamples // It needs a broker.
 	}
 }
 
+// ExampleIsTemporary stops the client when the broker refuses it after a lost connection. The wait grows by a second
+// with each failure, up to a minute.
+func ExampleIsTemporary() {
+	config := mqtt.Config{
+		Address: "broker.example.com:1883",
+		Retry: func(failures int, err error) (time.Duration, bool) {
+			return time.Duration(min(failures, 60)) * time.Second, mqtt.IsTemporary(err)
+		},
+	}
+
+	// The client calls Retry with such errors.
+	fmt.Println(config.Retry(1, mqtt.ErrConnectionLost))
+	fmt.Println(config.Retry(2, &mqtt.ReasonError{Packet: packet.TypeConnAck, Code: packet.ServerBusy}))
+	fmt.Println(config.Retry(3, &mqtt.ReasonError{Packet: packet.TypeConnAck, Code: packet.NotAuthorized}))
+	// Output:
+	// 1s true
+	// 2s true
+	// 3s false
+}
+
 // ExampleReasonError tells a refusal by the broker from other errors.
 func ExampleReasonError() {
 	// Client.Publish returns such an error.

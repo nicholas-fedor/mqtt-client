@@ -289,7 +289,7 @@ func (t *Transport) forfeit(failure error) error {
 
 	if t.IsOpen() {
 		// Only 5.0 has an authentication, so there is always a DISCONNECT packet.
-		t.decide(lost(failure), t.stream.lastWords(failure))
+		t.decide(&LostError{Err: failure}, t.stream.lastWords(failure))
 	}
 
 	return t.Reason()
