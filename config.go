@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/supervisor"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -177,7 +178,7 @@ func (c *Config) check(outgoing packet.Packet) error {
 
 	defer buffers.Put(buffer)
 
-	_, err := packet.Append(buffer[:0], c.versions(0)[0], outgoing)
+	_, err := packet.Append(buffer[:0], c.versions()[0], outgoing)
 
 	return err //nolint:wrapcheck // The error names the packet.
 }
@@ -264,7 +265,7 @@ func (c *Config) prepare() error {
 	}
 
 	if c.Retry == nil {
-		c.Retry = backoff
+		c.Retry = supervisor.Backoff
 	}
 
 	c.MaximumQueueSize = cmp.Or(c.MaximumQueueSize, defaultQueueSize)
@@ -272,7 +273,9 @@ func (c *Config) prepare() error {
 
 	credentials := Credentials{Username: c.Username, Password: c.Password}
 
-	err = c.check(c.connect(c.versions(0)[0], c.ClientID, credentials))
+	err = c.check(c.connect(
+		supervisor.Request{ClientID: c.ClientID, Version: c.versions()[0], Discard: false}, credentials,
+	))
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConfig, err)
 	}

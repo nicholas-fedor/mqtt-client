@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/supervisor"
 	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -103,7 +104,8 @@ func TestConfigConnect(t *testing.T) {
 			credentials, err := client.config.Credentials(t.Context())
 			require.NoError(t, err)
 
-			encoded, err := packet.Append(nil, test.version, client.config.connect(test.version, "c", credentials))
+			request := supervisor.Request{ClientID: "c", Version: test.version}
+			encoded, err := packet.Append(nil, test.version, client.config.connect(request, credentials))
 			require.NoError(t, err)
 			assert.Equal(t, test.want, encoded)
 		})
@@ -122,16 +124,22 @@ func TestWillPacket(t *testing.T) {
 	)
 }
 
-// TestConfigVersions proves that the client starts with the version that worked last, and that it does
-// not leave the version of the configuration.
+// TestConfigDiscard proves that a connection that discards the session makes a clean start and has no will.
+func TestConfigDiscard(t *testing.T) {
+	t.Parallel()
+
+	config := Config{SessionExpiry: time.Minute, Will: &Will{Topic: "w"}}
+	request := supervisor.Request{ClientID: "c", Version: V5, Discard: true}
+
+	assert.Equal(t, &packet.Connect{
+		Properties: new(packet.Properties), ClientID: "c", Version: V5, CleanStart: true,
+	}, config.connect(request, Credentials{}))
+}
+
+// TestConfigVersions proves that the client prefers 5.0, and that it keeps to the version of the configuration.
 func TestConfigVersions(t *testing.T) {
 	t.Parallel()
 
-	config := new(Config)
-	assert.Equal(t, []Version{V5, V311}, config.versions(0))
-	assert.Equal(t, []Version{V5, V311}, config.versions(V5))
-	assert.Equal(t, []Version{V311, V5}, config.versions(V311))
-
-	config.Version = V311
-	assert.Equal(t, []Version{V311}, config.versions(V5))
+	assert.Equal(t, []Version{V5, V311}, new(Config).versions())
+	assert.Equal(t, []Version{V311}, (&Config{Version: V311}).versions())
 }

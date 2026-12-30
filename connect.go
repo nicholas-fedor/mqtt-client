@@ -5,8 +5,12 @@ package mqtt
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
+	"fmt"
+	"time"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/supervisor"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -27,13 +31,70 @@ func newClientID() string {
 // fails. The exceptions are the limits of the client, since they ask nothing of the broker that 3.1.1 lacks.
 //
 // Parameters:
-//   - version: the version of the connection.
-//   - clientID: the client identifier, or an empty one when nobody has chosen it yet.
+//   - request: what the packet is for.
 //   - credentials: the user name and the password.
 //
 // Returns:
 //   - *packet.Connect: the packet. It has properties. Its client identifier is empty when the broker is to choose.
-func (c *Config) connect(version Version, clientID string, credentials Credentials) *packet.Connect {
+func (c *Config) connect(request supervisor.Request, credentials Credentials) *packet.Connect {
+	// A connection that discards the session is like one of a client without a lasting session.
+	expiry := c.SessionExpiry
+	if request.Discard {
+		expiry = 0
+	}
+
+	clientID := request.ClientID
+	if clientID == "" && (request.Version == V311 || expiry > 0) {
+		// 3.1.1 does not tell the client what the broker chose. A session that is to last needs a client identifier
+		// that the client knows even when the answer of the broker gets lost. Nobody could end that session otherwise.
+		clientID = newClientID()
+	}
+
+	// A new session that is to last does not begin with a clean start. In 3.1.1 such a session ends with the
+	// connection, and in 5.0 a broker can lose it when it restarts.
+	connect := &packet.Connect{
+		Will: nil, Properties: c.properties(request.Version, expiry), ClientID: clientID, Username: nil,
+		Password: credentials.Password, Version: request.Version, CleanStart: expiry == 0,
+		KeepAlive: uint16(packet.Seconds(c.KeepAlive)), //nolint:gosec // It fits.
+	}
+
+	if c.Will != nil && !request.Discard {
+		connect.Will = c.Will.packet()
+	}
+
+	if credentials.Username != "" {
+		connect.Username = &credentials.Username
+	}
+
+	return connect
+}
+
+// introduce gets the credentials for an attempt to connect.
+//
+// Parameters:
+//   - ctx: bounds the attempt.
+//
+// Returns:
+//   - func(request supervisor.Request) *packet.Connect: makes the CONNECT packets of the attempt.
+//   - error: the error of the function for the credentials, or nil.
+func (c *Config) introduce(ctx context.Context) (func(request supervisor.Request) *packet.Connect, error) {
+	credentials, err := c.Credentials(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("credentials: %w", err)
+	}
+
+	return func(request supervisor.Request) *packet.Connect { return c.connect(request, credentials) }, nil
+}
+
+// properties returns the properties of a CONNECT packet.
+//
+// Parameters:
+//   - version: the version of the connection.
+//   - expiry: how long the session outlives the connection, or 0 when it does not.
+//
+// Returns:
+//   - *packet.Properties: the properties.
+func (c *Config) properties(version Version, expiry time.Duration) *packet.Properties {
 	properties := new(packet.Properties)
 
 	properties.UserProperties = c.UserProperties
@@ -48,8 +109,8 @@ func (c *Config) connect(version Version, clientID string, credentials Credentia
 		properties.ReceiveMaximum = c.ReceiveMaximum
 		properties.TopicAliasMaximum = c.InboundTopicAliases
 
-		if c.SessionExpiry > 0 {
-			properties.SessionExpiryInterval = new(packet.Seconds(c.SessionExpiry))
+		if expiry > 0 {
+			properties.SessionExpiryInterval = new(packet.Seconds(expiry))
 		}
 
 		if c.OmitProblemInformation {
@@ -57,48 +118,19 @@ func (c *Config) connect(version Version, clientID string, credentials Credentia
 		}
 	}
 
-	// A new session that is to last does not begin with a clean start. In 3.1.1 such a session ends with the
-	// connection, and in 5.0 a broker can lose it when it restarts.
-	clean := c.SessionExpiry == 0
-
-	if clientID == "" && (version == V311 || !clean) {
-		// 3.1.1 does not tell the client what the broker chose. A session that is to last needs a client identifier
-		// that the client knows even when the answer of the broker gets lost. Nobody could end that session otherwise.
-		clientID = newClientID()
-	}
-
-	connect := &packet.Connect{
-		Will: nil, Properties: properties, ClientID: clientID, Username: nil, Password: credentials.Password,
-		KeepAlive: uint16(packet.Seconds(c.KeepAlive)), Version: version, CleanStart: clean, //nolint:gosec // It fits.
-	}
-
-	if c.Will != nil {
-		connect.Will = c.Will.packet()
-	}
-
-	if credentials.Username != "" {
-		connect.Username = &credentials.Username
-	}
-
-	return connect
+	return properties
 }
 
-// versions returns the versions to try in order.
-//
-// Parameters:
-//   - last: the version of the last connection, or 0 when there was none.
+// versions returns the versions that the client can use.
 //
 // Returns:
-//   - []Version: the versions. There is at least one.
-func (c *Config) versions(last Version) []Version {
-	switch {
-	case c.Version != 0:
+//   - []Version: the version of the configuration, or else all. The first one has every option that the client needs.
+func (c *Config) versions() []Version {
+	if c.Version != 0 {
 		return []Version{c.Version}
-	case last == V311:
-		return []Version{V311, V5}
-	default:
-		return []Version{V5, V311}
 	}
+
+	return []Version{V5, V311}
 }
 
 // packet returns the will of a CONNECT packet.

@@ -22,7 +22,7 @@ import (
 )
 
 // TestConnectFallsBack proves that the client uses 3.1.1 after a broker has refused 5.0, in either form
-// of that refusal, and that it does not try 5.0 again.
+// of that refusal.
 func TestConnectFallsBack(t *testing.T) {
 	t.Parallel()
 
@@ -44,7 +44,6 @@ func TestConnectFallsBack(t *testing.T) {
 
 				connection, _ := client.Connection()
 				assert.Equal(t, V311, connection.Version)
-				assert.Equal(t, V311, client.opener.version)
 			})
 		})
 	}
@@ -189,8 +188,9 @@ func TestConnectTimeoutOfTLS(t *testing.T) {
 func TestConnectDialError(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		client := clientFor(t, wire.NewNetwork(t), Config{})
-		client.config.Dial = func(context.Context, string, string) (net.Conn, error) { return nil, errStub }
+		client := clientFor(t, nil, Config{
+			Dial: func(context.Context, string, string) (net.Conn, error) { return nil, errStub },
+		})
 
 		require.ErrorIs(t, client.Connect(t.Context()), errStub)
 	})
@@ -223,7 +223,7 @@ func TestConnectAsksForCredentials(t *testing.T) {
 	})
 }
 
-// TestConnectKeepsTheClientID proves that the client goes on with the client identifier that the broker
+// TestConnectKeepsTheClientID proves that the client uses the client identifier that the broker
 // or the client itself chose.
 func TestConnectKeepsTheClientID(t *testing.T) {
 	t.Parallel()
@@ -232,15 +232,16 @@ func TestConnectKeepsTheClientID(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			network := wire.NewNetwork(t)
-			client := clientFor(t, network, Config{})
-			client.opener.clientID = ""
+			client := unnamedFor(t, network, Config{})
 			result := start(func() error { return client.Connect(t.Context()) })
 
 			broker := network.Accept()
 			broker.Expect(connect(60, ""))
 			broker.Send(acceptedWith(wire.Property(0x12, wire.Data("chosen"))))
 			require.NoError(t, <-result)
-			assert.Equal(t, "chosen", client.opener.clientID)
+
+			connection, _ := client.Connection()
+			assert.Equal(t, "chosen", connection.ClientID)
 		})
 	})
 
@@ -248,16 +249,17 @@ func TestConnectKeepsTheClientID(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			network := wire.NewNetwork(t)
-			client := clientFor(t, network, Config{Version: V311})
-			client.opener.clientID = ""
+			client := unnamedFor(t, network, Config{Version: V311})
 			result := start(func() error { return client.Connect(t.Context()) })
 
 			broker := network.Accept()
 			request := broker.Receive()
 			broker.Send(accepted311)
 			require.NoError(t, <-result)
-			assert.Regexp(t, "^[0-9a-zA-Z]{23}$", client.opener.clientID)
-			assert.Equal(t, connect311(60, client.opener.clientID), request)
+
+			connection, _ := client.Connection()
+			assert.Regexp(t, "^[0-9a-zA-Z]{23}$", connection.ClientID)
+			assert.Equal(t, connect311(60, connection.ClientID), request)
 		})
 	})
 
@@ -266,8 +268,7 @@ func TestConnectKeepsTheClientID(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				network := wire.NewNetwork(t)
-				client := clientFor(t, network, lasting(Config{Version: version}))
-				client.opener.clientID = ""
+				client := unnamedFor(t, network, lasting(Config{Version: version}))
 				result := start(func() error { return client.Connect(t.Context()) })
 
 				// The broker can have a session for the client identifier already.
@@ -279,23 +280,13 @@ func TestConnectKeepsTheClientID(t *testing.T) {
 				broker.Expect(request)
 				broker.Send(acceptedIn(version))
 				require.NoError(t, <-result)
-				assert.Regexp(t, "^[0-9a-zA-Z]{23}$", client.opener.clientID)
-				assert.Equal(t, connectTo(version, client.opener.clientID), request)
+
+				connection, _ := client.Connection()
+				assert.Regexp(t, "^[0-9a-zA-Z]{23}$", connection.ClientID)
+				assert.Equal(t, connectTo(version, connection.ClientID), request)
 			})
 		})
 	}
-}
-
-// TestConnectWaitsForTheAuthenticator proves that a connection does not begin an exchange while another
-// one is under way.
-func TestConnectWaitsForTheAuthenticator(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		client := clientFor(t, wire.NewNetwork(t), Config{Authenticator: new(stubAuthenticator)})
-		require.NoError(t, client.opener.exchanger.Begin(t.Context()))
-
-		require.ErrorIs(t, client.Connect(t.Context()), os.ErrDeadlineExceeded)
-	})
 }
 
 // TestOpenAfterTheContext proves that a connection does not count when the context ended while the broker
@@ -427,13 +418,22 @@ func TestConnectToTheWrongPort(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			client, err := New(Config{Address: serveTCP(t, test.act), TLS: test.tls, Retry: NoRetry})
+			var passing bool
+
+			client, err := New(Config{
+				Address: serveTCP(t, test.act), TLS: test.tls,
+				Retry: func(int, error) (time.Duration, bool) {
+					passing = true
+
+					return 0, false
+				},
+			})
 			require.NoError(t, err)
 
 			err = client.Connect(t.Context())
 			require.Error(t, err)
 			assert.Regexp(t, "^"+test.want+"$", err.Error())
-			assert.True(t, isPassing(err))
+			assert.True(t, passing, "Connect asks only about errors that can pass")
 
 			if test.wrapped != nil {
 				require.ErrorIs(t, err, test.wrapped)
@@ -573,15 +573,18 @@ func TestConnectDiscardsAnUnknownSession(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		want    error
+		want    string
 		name    string
 		message []byte
 		answer  []byte
 		version Version
 	}{
-		{nil, "new session", published(0x32, "t", 1, "p"), accepted, V5},
-		{nil, "new session in 3.1.1", message311(0x32, "t", 1, "p"), accepted311, V311},
-		{errUnknownSession, "broker that does not discard it", published(0x32, "t", 1, "p"), resumed, V5},
+		{"", "new session", published(0x32, "t", 1, "p"), accepted, V5},
+		{"", "new session in 3.1.1", message311(0x32, "t", 1, "p"), accepted311, V311},
+		{
+			"broker resumed a session that the client does not know", "broker that does not discard it",
+			published(0x32, "t", 1, "p"), resumed, V5,
+		},
 	}
 
 	for _, test := range tests {
@@ -602,7 +605,7 @@ func TestConnectDiscardsAnUnknownSession(t *testing.T) {
 				broker.Receive()
 				broker.Send(test.answer)
 
-				if test.want == nil {
+				if test.want == "" {
 					require.NoError(t, <-result)
 
 					return
@@ -610,7 +613,7 @@ func TestConnectDiscardsAnUnknownSession(t *testing.T) {
 
 				broker.Expect(normalEnd)
 				broker.Close()
-				require.ErrorIs(t, <-result, test.want)
+				require.EqualError(t, <-result, test.want)
 			})
 		})
 	}

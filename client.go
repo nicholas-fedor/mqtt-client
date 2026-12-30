@@ -14,6 +14,7 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
+	"github.com/nicholas-fedor/mqtt-client/internal/supervisor"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -32,7 +33,7 @@ type Client struct {
 	// config is the configuration with its defaults.
 	config *Config
 	// opener opens the connections.
-	opener *opener
+	opener *supervisor.Opener
 	// session holds what the client and the broker exchange.
 	session *session.Session
 	// inbox passes the messages of the broker to the handler.
@@ -106,14 +107,19 @@ func New(config Config) (*Client, error) { //nolint:gocritic // The client keeps
 		Life: life, Session: client.session, Handle: handle, Report: client.report,
 		MaximumSize: config.MaximumQueueSize, ManualAck: config.ManualAck,
 	})
-	client.opener = newOpener(&config, client.session, client.report)
 
 	stored, err := config.load(client.session)
 	if err != nil {
 		return nil, err
 	}
 
-	client.opener.clientID = cmp.Or(config.ClientID, stored)
+	client.opener = supervisor.NewOpener(supervisor.Config{
+		Authenticator: config.Authenticator, Session: client.session, Dial: config.Dial, TLS: config.TLS,
+		Prepare: config.introduce, Refusal: newReasonError, Inspect: inspectRefusal, Report: client.report,
+		Retry: config.Retry, Address: config.Address, Versions: config.versions(), Timeout: config.ConnectTimeout,
+		MaximumPacketSize: config.MaximumPacketSize, Lasting: config.SessionExpiry > 0,
+		AdoptSession: config.AdoptSession,
+	}, cmp.Or(config.ClientID, stored))
 
 	return client, nil
 }
@@ -148,11 +154,11 @@ func (c *Client) Connect(ctx context.Context) error {
 		return err
 	}
 
-	opened, err := c.opener.reach(ctx)
+	opened, err := c.opener.Reach(ctx)
 	if err != nil {
 		c.rest()
 
-		return err
+		return err //nolint:wrapcheck // The error says what failed.
 	}
 
 	go c.run(c.use(opened))
@@ -359,12 +365,13 @@ func (c *Client) rest() {
 //
 // Returns:
 //   - *line: the connection. The caller has to run its transport.
-func (c *Client) use(opened *admission) *line {
-	transport := link.NewTransport(opened.handshake, link.Config{
-		Session: c.session, Receive: c.inbox.Receive, Terms: opened.terms, KeepAlive: opened.info.KeepAlive,
-		PingTimeout: c.config.PingTimeout,
+func (c *Client) use(opened *supervisor.Admission) *line {
+	info := newConnection(opened)
+	transport := link.NewTransport(opened.Handshake, link.Config{
+		Session: c.session, Receive: c.inbox.Receive, Terms: info.terms(opened.Connect, c.config),
+		KeepAlive: info.KeepAlive, PingTimeout: c.config.PingTimeout,
 	})
-	line := &line{transport: transport, info: opened.info}
+	line := &line{transport: transport, info: info}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()

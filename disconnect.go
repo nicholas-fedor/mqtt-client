@@ -93,7 +93,7 @@ func (c *Client) EndSession(ctx context.Context) error {
 	defer c.rest()
 
 	if !ended {
-		err = c.opener.discard(ctx)
+		err = c.opener.Discard(ctx)
 		if err != nil {
 			return fmt.Errorf("ending the session: %w", err)
 		}

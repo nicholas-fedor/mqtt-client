@@ -196,17 +196,24 @@ func sessionExpiry(seconds uint32) []byte {
 	return wire.Property(0x11, wire.U32(seconds))
 }
 
-// clientFor returns a client and closes it after the test. Unless the configuration says otherwise, it connects to the
-// network and does not connect again.
+// clientFor returns a client and closes it after the test. Unless the configuration says otherwise, it has the client
+// identifier "c", connects to the network and does not connect again.
 func clientFor(t *testing.T, network *wire.Network, config Config) *Client {
+	t.Helper()
+
+	if config.ClientID == "" {
+		config.ClientID = "c"
+	}
+
+	return unnamedFor(t, network, config)
+}
+
+// unnamedFor returns a client in the same way as clientFor, but without a client identifier.
+func unnamedFor(t *testing.T, network *wire.Network, config Config) *Client {
 	t.Helper()
 
 	if config.Dial == nil {
 		config.Dial = network.Dial
-	}
-
-	if config.ClientID == "" {
-		config.ClientID = "c"
 	}
 
 	if config.Retry == nil {
