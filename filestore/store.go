@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
+
+	"github.com/nicholas-fedor/mqtt-client/filestore/internal/journal"
 )
 
 // Store keeps the records of a session in a directory. Its methods can be called from any goroutine.
@@ -33,7 +33,7 @@ type Store struct {
 	// live is the size of the records that count.
 	live int64
 	// seed is the seed of the checksums in the journal.
-	seed seed
+	seed journal.Seed
 	// mu guards the fields.
 	mu sync.Mutex
 	// closed reports that the store is closed.
@@ -58,6 +58,8 @@ const (
 )
 
 var (
+	// ErrCorrupt reports a file that is damaged or that this package did not write.
+	ErrCorrupt = journal.ErrCorrupt
 	// ErrInUse reports a directory that another store has open, in this program or in another one.
 	ErrInUse = errors.New("session directory is in use")
 	// ErrTooLarge reports a change of 4 GiB or more.
@@ -119,7 +121,7 @@ func (s *Store) Apply(save map[string][]byte, remove []string) error {
 		return nil
 	}
 
-	if frameSize(save, remove) > math.MaxUint32 {
+	if !journal.Fits(save, remove) {
 		return ErrTooLarge
 	}
 
@@ -132,7 +134,7 @@ func (s *Store) Apply(save map[string][]byte, remove []string) error {
 		}
 	}
 
-	err := s.write(s.seed.appendFrame(nil, save, remove))
+	err := s.write(s.seed.Append(nil, save, remove))
 	if err != nil {
 		return err
 	}
@@ -213,7 +215,7 @@ func (s *Store) closeJournal() error {
 //   - remove: the keys of the records that were deleted.
 func (s *Store) count(save map[string][]byte, remove []string) {
 	for key, value := range save {
-		size := recordSize(key, value)
+		size := journal.RecordSize(key, value)
 
 		s.live += size - s.sizes[key]
 
@@ -237,7 +239,7 @@ func (s *Store) open() error {
 		return fmt.Errorf("removing an unfinished session file: %w", err)
 	}
 
-	journal, err := os.ReadFile(filepath.Join(s.directory, journalName))
+	content, err := os.ReadFile(filepath.Join(s.directory, journalName))
 	if errors.Is(err, fs.ErrNotExist) {
 		return s.rewrite()
 	}
@@ -246,18 +248,18 @@ func (s *Store) open() error {
 		return fmt.Errorf("reading the session file: %w", err)
 	}
 
-	state, err := replay(journal)
+	state, err := journal.Read(content)
 	if err != nil {
-		return err
+		return err //nolint:wrapcheck // The error says what is wrong with the file.
 	}
 
-	s.size = int64(state.size)
-	s.seed = state.seed
-	s.opened = state.records
+	s.size = int64(state.Size)
+	s.seed = state.Seed
+	s.opened = state.Records
 
-	s.count(state.records, nil)
+	s.count(state.Records, nil)
 
-	if state.size < len(journal) {
+	if state.Size < len(content) {
 		// The last change was not written in full. A new file is the safe way to get rid of it.
 		return s.rewrite()
 	}
@@ -270,12 +272,12 @@ func (s *Store) open() error {
 // Returns:
 //   - error: an error of the file system, or nil.
 func (s *Store) openJournal() error {
-	journal, err := os.OpenFile(filepath.Join(s.directory, journalName), os.O_WRONLY|os.O_APPEND, fileMode)
+	file, err := os.OpenFile(filepath.Join(s.directory, journalName), os.O_WRONLY|os.O_APPEND, fileMode)
 	if err != nil {
 		return fmt.Errorf("opening the session file: %w", err)
 	}
 
-	s.journal = journal
+	s.journal = file
 
 	return nil
 }
@@ -287,21 +289,21 @@ func (s *Store) openJournal() error {
 //   - map[string][]byte: the records.
 //   - error: an [ErrCorrupt], an error of the file system, or nil.
 func (s *Store) read() (map[string][]byte, error) {
-	journal, err := os.ReadFile(filepath.Join(s.directory, journalName))
+	content, err := os.ReadFile(filepath.Join(s.directory, journalName))
 	if err != nil {
 		return nil, fmt.Errorf("reading the session file: %w", err)
 	}
 
-	state, err := replay(journal[:min(int64(len(journal)), s.size)])
+	state, err := journal.Read(content[:min(int64(len(content)), s.size)])
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // The error says what is wrong with the file.
 	}
 
-	if int64(state.size) != s.size {
-		return nil, fmt.Errorf("%w at byte %d", ErrCorrupt, state.size)
+	if int64(state.Size) != s.size {
+		return nil, fmt.Errorf("%w at byte %d", ErrCorrupt, state.Size)
 	}
 
-	return state.records, nil
+	return state.Records, nil
 }
 
 // rewrite replaces the journal by one that holds nothing but the records that count.
@@ -309,25 +311,22 @@ func (s *Store) read() (map[string][]byte, error) {
 // Returns:
 //   - error: an error of the file system, or nil. The old journal is then still in its place.
 func (s *Store) rewrite() error {
-	content, seed := newJournal()
+	var (
+		records map[string][]byte
+		err     error
+	)
 
 	if s.size > 0 {
-		records, err := s.read()
+		records, err = s.read()
 		if err != nil {
 			return err
 		}
-
-		content = slices.Grow(content, int(s.live)+len(records)*frameHeader)
-
-		// Each record has a frame of its own, so the size of a frame is no limit for the session.
-		for key, value := range records {
-			content = seed.appendFrame(content, map[string][]byte{key: value}, nil)
-		}
 	}
 
+	content, seed := journal.New(records)
 	path := filepath.Join(s.directory, newName)
 
-	err := writeFile(path, content)
+	err = writeFile(path, content)
 	if err != nil {
 		return err
 	}

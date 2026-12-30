@@ -84,6 +84,7 @@ The public packages are `mqtt` at the root, `packet`, `filestore`, `mqtttest` an
 | `internal/supervisor` | Keeps the client connected across connections until it stops, and decides whether and when to try again |
 | `internal/link` | Runs one connection, from the dialing to the last packet |
 | `internal/inbox` | Passes the received messages to the handler, and drops those that nobody handles |
+| `filestore/internal/journal` | Has the format of the file that holds a session |
 | `internal/errtext` | Keeps the text of others in errors short and on one line |
 | `internal/order` | Lets callers and items go one at a time, in the order in which they come |
 | `internal/interop` | Tests against brokers in containers |
@@ -101,7 +102,7 @@ An option that a connection cannot carry is an error. Never drop one silently.
 
 ### Dependencies
 
-Production code in the core module imports only the standard library and the module's own packages. The `websocket` module does not import the core module, so each can be updated on its own. Its part for browsers imports only the standard library. `packet` and `filestore` import nothing of the module, and `mqtttest` imports only `packet`. Tests may also import testify. depguard enforces these rules.
+Production code in the core module imports only the standard library and the module's own packages. The `websocket` module does not import the core module, so each can be updated on its own. Its part for browsers imports only the standard library. `packet` imports nothing of the module, `filestore` only its own `internal` package, and `mqtttest` only `packet`. Tests may also import testify. depguard enforces these rules.
 
 ### Untrusted Input
 
