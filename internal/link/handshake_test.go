@@ -5,6 +5,8 @@ package link
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"testing"
 	"testing/synctest"
@@ -22,6 +24,25 @@ import (
 // The client can still read what it sent before.
 type deafConn struct {
 	net.Conn
+
+	// reason is the error of a read, or nil for a read of the connection.
+	reason error
+	// end is the error of a read of the connection that fails, or nil for the error of the connection.
+	end error
+}
+
+// Read reads from the connection.
+func (d *deafConn) Read(buffer []byte) (int, error) {
+	if d.reason != nil {
+		return 0, d.reason
+	}
+
+	count, err := d.Conn.Read(buffer)
+	if err != nil && d.end != nil {
+		err = d.end
+	}
+
+	return count, err
 }
 
 // Write fails.
@@ -72,6 +93,56 @@ func TestHandshakeRefusedEarly(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestHandshakeCutOff proves that a failed write gives way to the reason of the server that a read gets.
+//
+// A read that only finds the connection broken says no more than the write.
+func TestHandshakeCutOff(t *testing.T) {
+	t.Parallel()
+
+	refusal := errors.New("status 1008")
+	alert := &net.OpError{Op: "remote error", Err: errors.New("tls: bad certificate")}
+
+	// The cases hold the error of the read, and the error that the handshake returns.
+	for name, test := range map[string]struct{ reason, want error }{
+		"reason":     {refusal, refusal},
+		"TLS alert":  {alert, alert},
+		"end":        {io.EOF, errStub},
+		"closed":     {net.ErrClosed, errStub},
+		"reset":      {&net.OpError{Op: "read", Err: errors.New("connection reset by peer")}, errStub},
+		"cut packet": {io.ErrUnexpectedEOF, errStub},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			near, _ := net.Pipe()
+			opening, err := NewHandshake(&packet.Connect{Version: packet.V5}, 0, nil, refuse)
+			require.NoError(t, err)
+
+			_, err = opening.Run(t.Context(), &deafConn{Conn: near, reason: test.reason})
+			require.ErrorIs(t, err, test.want)
+
+			lost, ok := errors.AsType[*NetworkError](err)
+			require.True(t, ok)
+			assert.True(t, lost.EndedUnanswered)
+		})
+	}
+}
+
+// TestHandshakeCutOffByTheClient proves that a failed write stays the reason when the client itself ends the read.
+//
+// Such a read of a WebSocket connection fails with [context.Canceled].
+func TestHandshakeCutOffByTheClient(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		near, _ := net.Pipe()
+		opening, err := NewHandshake(&packet.Connect{Version: packet.V5}, 0, nil, refuse)
+		require.NoError(t, err)
+
+		_, err = opening.Run(t.Context(), &deafConn{Conn: near, end: context.Canceled})
+		require.ErrorIs(t, err, errStub)
+	})
 }
 
 // TestHandshakeClosed proves that nothing follows the DISCONNECT packet.

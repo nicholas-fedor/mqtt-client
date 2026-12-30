@@ -15,8 +15,9 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/websocket"
 )
 
-// ExampleCloseError tells why the server closed the connection. The reason can repeat the token of the program, so the
-// token is removed first.
+// ExampleCloseError tells why the server closed the connection.
+//
+// The reason can repeat the token of the program, so the token is removed first.
 func ExampleCloseError() {
 	const token = "secret"
 

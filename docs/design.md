@@ -144,7 +144,7 @@ The options that only 5.0 has still go into the CONNECT packet of 3.1.1. Writing
 
 One limit covers the whole attempt. That includes the credentials function, the TLS handshake and a second attempt with the other version. When it passes, the connection is closed, which ends any read or write. Deadlines on the connection would not do, because a connection from the dial function can lack them.
 
-A refusal by the broker returns at once with its reason code. A broker can refuse a client before it has read the whole CONNECT packet, and the write then fails. The client still reads the answer, for up to a second, because it says more than the failed write.
+A refusal by the broker returns at once with its reason code. A broker can refuse a client before it has read the whole CONNECT packet, and the write then fails. The client still reads the answer, for up to a second, because it says more than the failed write. The reason of a server that closes a WebSocket connection counts in the same way.
 
 A broker can accept the client at the moment when the client gives up. It would then publish the will of a client that never got to work. The client therefore sends a DISCONNECT packet before it closes, unless the broker does not have the CONNECT packet yet. Both versions allow that before the CONNACK packet. A broker that does not read gets a second for it.
 

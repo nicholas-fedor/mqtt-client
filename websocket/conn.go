@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -26,7 +27,9 @@ type conn struct {
 	// end ends life. Only the first error counts.
 	end context.CancelCauseFunc
 	// limit is the deadline of the writes.
-	limit atomic.Pointer[limit]
+	limit limit
+	// setting guards the limit. A change holds it until the library has the same deadline.
+	setting sync.Mutex
 	// closed tells whether Close has been called.
 	closed atomic.Bool
 	// read tells whether Read has been called.
@@ -50,13 +53,11 @@ const (
 //   - *conn: the connection, without a deadline.
 func newConn(stream net.Conn, network io.Closer) *conn {
 	life, end := context.WithCancelCause(context.Background())
-	opened := &conn{
-		Conn: stream, network: network, life: life, end: end, limit: atomic.Pointer[limit]{}, closed: atomic.Bool{},
-		read: atomic.Bool{},
-	}
-	opened.limit.Store(&limit{at: time.Time{}, moved: make(chan struct{})})
 
-	return opened
+	return &conn{
+		Conn: stream, network: network, life: life, end: end, setting: sync.Mutex{},
+		limit: limit{at: time.Time{}, moved: make(chan struct{})}, closed: atomic.Bool{}, read: atomic.Bool{},
+	}
 }
 
 // Close ends every read and write, and closes the connection. A server that does not agree to that within a second is

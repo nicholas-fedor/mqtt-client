@@ -22,8 +22,10 @@ type StatusError struct {
 	proxy bool
 }
 
-// CloseError reports a server that closes the connection with a status code of an error. A read of the connection
-// returns it, and the errors of the client wrap it. A server that closes without an error gives none.
+// CloseError reports a server that closes the connection with a status code of an error.
+//
+// A read of the connection returns it, and the errors of the client wrap it. A server that closes without an error
+// gives none.
 type CloseError struct {
 	// err is the error of the library underneath, or nil in a browser.
 	err error

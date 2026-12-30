@@ -290,22 +290,27 @@ func (h *Handshake) lost(ctx context.Context, err error) error {
 // unsent describes an error of a write.
 //
 // The broker can refuse the client before it has read the whole packet, and its answer then says more than the error.
-// The client waits up to a second for it.
+// The client waits up to a second for it. The transport can give the reason of the server too, as the error of a read.
 //
 // Parameters:
 //   - ctx: the context whose end closes the connection.
 //   - failure: the error of the write.
 //
 // Returns:
-//   - error: the refusal of the broker, or else the description of the error.
+//   - error: the refusal of the broker, or else the description of the reason or of the failed write.
 func (h *Handshake) unsent(ctx context.Context, failure error) error {
-	defer h.limit().Stop()
-
-	received, _ := h.stream.next() //nolint:errcheck // The failed write is the reason, and this error follows from it.
+	limit := h.limit()
+	received, err := h.stream.next()
+	// After the limit, the client itself has ended the read.
+	inTime := limit.Stop()
 
 	answer, ok := received.(*packet.ConnAck)
 	if ok && answer.ReasonCode.IsError() {
 		return h.accept(ctx, answer)
+	}
+
+	if err != nil && inTime && !isBroken(err) && packet.CodeOf(err) == packet.UnspecifiedError {
+		failure = err
 	}
 
 	return h.lost(ctx, failure)

@@ -28,9 +28,7 @@ type limit struct {
 // Returns:
 //   - error: the reason why the connection takes no deadline, or nil.
 func (c *conn) SetDeadline(deadline time.Time) error {
-	c.move(deadline)
-
-	return c.Conn.SetDeadline(deadline) //nolint:wrapcheck // The error of a connection stays as it is.
+	return c.move(deadline, c.Conn.SetDeadline)
 }
 
 // SetWriteDeadline bounds the writes, also one that waits already.
@@ -41,9 +39,7 @@ func (c *conn) SetDeadline(deadline time.Time) error {
 // Returns:
 //   - error: the reason why the connection takes no deadline, or nil.
 func (c *conn) SetWriteDeadline(deadline time.Time) error {
-	c.move(deadline)
-
-	return c.Conn.SetWriteDeadline(deadline) //nolint:wrapcheck // The error of a connection stays as it is.
+	return c.move(deadline, c.Conn.SetWriteDeadline)
 }
 
 // Write sends the bytes as a binary message, or as several messages of up to 16 KiB.
@@ -72,13 +68,17 @@ func (c *conn) Write(packets []byte) (int, error) {
 	return written, nil
 }
 
-// await waits up to a second for the end of the connection. The deadline of the writes ends the wait too, also one that
-// is set during it.
+// await waits up to a second for the end of the connection.
+//
+// The deadline of the writes ends the wait too, also one that is set during it.
 func (c *conn) await() {
 	enough := time.After(closeTime)
 
 	for {
-		current := c.limit.Load()
+		c.setting.Lock()
+
+		current := c.limit
+		c.setting.Unlock()
 
 		var expired <-chan time.Time
 
@@ -98,12 +98,23 @@ func (c *conn) await() {
 	}
 }
 
-// move sets the deadline that a waiting write keeps to.
+// move sets a deadline, also for a write that waits for the reason of the server.
 //
 // Parameters:
 //   - deadline: the time, or the zero value for no limit.
-func (c *conn) move(deadline time.Time) {
-	close(c.limit.Swap(&limit{at: deadline, moved: make(chan struct{})}).moved)
+//   - set: sets the deadline of the library.
+//
+// Returns:
+//   - error: the reason why the library takes no deadline, or nil.
+func (c *conn) move(deadline time.Time, set func(time.Time) error) error {
+	c.setting.Lock()
+	defer c.setting.Unlock()
+
+	close(c.limit.moved)
+
+	c.limit = limit{at: deadline, moved: make(chan struct{})}
+
+	return set(deadline)
 }
 
 // reason finds out why a write failed.

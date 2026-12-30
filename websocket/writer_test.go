@@ -12,6 +12,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -52,6 +55,25 @@ func (b brokenConn) Read([]byte) (int, error) {
 
 // Write fails.
 func (b brokenConn) Write([]byte) (int, error) { return 0, b.failure }
+
+// deadlineConn is a connection that keeps the deadline that was set last.
+type deadlineConn struct {
+	net.Conn
+
+	// last is the deadline.
+	last *atomic.Pointer[time.Time]
+}
+
+// SetDeadline keeps the deadline, after another goroutine had the chance to run.
+func (d deadlineConn) SetDeadline(deadline time.Time) error {
+	runtime.Gosched()
+	d.last.Store(&deadline)
+
+	return nil
+}
+
+// SetWriteDeadline does the same.
+func (d deadlineConn) SetWriteDeadline(deadline time.Time) error { return d.SetDeadline(deadline) }
 
 // TestWrite proves that each write is one binary message, unless it is large [MQTT-6.0.0-1].
 func TestWrite(t *testing.T) {
@@ -100,8 +122,9 @@ func TestWriteLarge(t *testing.T) {
 	})
 }
 
-// TestWriteAnswersAPing proves that the answer to a ping of the broker does not wait for the end of a large write. The
-// connection would end otherwise.
+// TestWriteAnswersAPing proves that the answer to a ping of the broker does not wait for the end of a large write.
+//
+// The connection would end otherwise.
 func TestWriteAnswersAPing(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -283,6 +306,27 @@ func TestWriteCutOffWithoutARead(t *testing.T) {
 		require.ErrorIs(t, second(conn.Write([]byte("\xC0\x00"))), io.ErrClosedPipe)
 		assert.Zero(t, time.Since(begin))
 	})
+}
+
+// TestSetDeadlineTogether proves that the wait of a failed write and the library keep to the same deadline when two
+// goroutines set one.
+func TestSetDeadlineTogether(t *testing.T) {
+	t.Parallel()
+
+	for range 200 {
+		var last atomic.Pointer[time.Time]
+
+		conn := newConn(deadlineConn{last: &last}, nil)
+		base := time.Now()
+
+		var setters sync.WaitGroup
+
+		setters.Go(func() { assert.NoError(t, conn.SetDeadline(base.Add(time.Hour))) })
+		setters.Go(func() { assert.NoError(t, conn.SetWriteDeadline(base.Add(time.Minute))) })
+		setters.Wait()
+
+		assert.Equal(t, *last.Load(), conn.limit.at)
+	}
 }
 
 // TestCloseDuringAFailedWrite proves that Close ends a write that waits for the reason of the server.
