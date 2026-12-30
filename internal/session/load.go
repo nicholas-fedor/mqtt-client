@@ -19,11 +19,12 @@ import (
 //   - error: an [ErrRecord] when there is one that this package did not write, or nil.
 func (s *state) load(records map[string][]byte) error {
 	for key, record := range records {
-		if len(record) == 0 || record[0] != recordVersion {
-			return fmt.Errorf("%w %q: unknown version", ErrRecord, key)
+		content, err := contentOf(key, record)
+		if err != nil {
+			return err
 		}
 
-		err := s.loadRecord(key, record[1:])
+		err = s.loadRecord(key, content)
 		if err != nil {
 			return fmt.Errorf("record %q: %w", key, err)
 		}
