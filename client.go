@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
@@ -53,7 +54,7 @@ type Client struct {
 // line is a connection in use.
 type line struct {
 	// transport runs the connection.
-	transport *transport
+	transport *link.Transport
 	// info describes the connection.
 	info Connection
 }
@@ -128,7 +129,7 @@ func (c *Client) Connect(ctx context.Context) error {
 		return nil
 	}
 
-	ctx, release := within(ctx, c.life)
+	ctx, release := link.Within(ctx, c.life)
 	defer release()
 
 	first, err := c.claim(ctx)
@@ -177,7 +178,7 @@ func (c *Client) Done() <-chan struct{} {
 //     application stopped it.
 func (c *Client) Err() error {
 	reason := context.Cause(c.life)
-	if isPlainClose(reason) {
+	if link.IsPlainClose(reason) {
 		return nil
 	}
 
@@ -272,7 +273,7 @@ func (c *Client) current() (*line, error) {
 	case c.line == nil:
 		return nil, ErrConnectionLost
 	default:
-		return nil, c.line.transport.reason()
+		return nil, c.line.transport.Reason() //nolint:wrapcheck // It is the reason for the end.
 	}
 }
 
@@ -281,7 +282,7 @@ func (c *Client) current() (*line, error) {
 // Returns:
 //   - bool: true when there is one. It is false once the connection has begun to end.
 func (c *Client) isOpen() bool {
-	return c.line != nil && c.line.transport.isOpen()
+	return c.line != nil && c.line.transport.IsOpen()
 }
 
 // lose notes the end of a connection.
@@ -289,7 +290,7 @@ func (c *Client) isOpen() bool {
 // Parameters:
 //   - reason: why it ended.
 func (c *Client) lose(reason error) {
-	if isPlainClose(reason) {
+	if link.IsPlainClose(reason) {
 		reason = nil
 	}
 
@@ -348,9 +349,9 @@ func (c *Client) rest() {
 // Returns:
 //   - *line: the connection. The caller has to run its transport.
 func (c *Client) use(opened *admission) *line {
-	transport := newTransport(opened.handshake, transportConfig{
-		session: c.session, receive: c.consumer.receive, terms: opened.terms, keepAlive: opened.info.KeepAlive,
-		pingTimeout: c.config.PingTimeout,
+	transport := link.NewTransport(opened.handshake, link.Config{
+		Session: c.session, Receive: c.consumer.receive, Terms: opened.terms, KeepAlive: opened.info.KeepAlive,
+		PingTimeout: c.config.PingTimeout,
 	})
 	line := &line{transport: transport, info: opened.info}
 
@@ -366,27 +367,8 @@ func (c *Client) use(opened *admission) *line {
 	}
 
 	if c.life.Err() != nil {
-		transport.leave(packet.NormalDisconnection, nil)
+		transport.Leave(packet.NormalDisconnection, nil)
 	}
 
 	return line
-}
-
-// within returns a context that also ends with the life of a connection or a client.
-//
-// Parameters:
-//   - ctx: the context of a call.
-//   - life: the life. Its cause becomes the cause of the new context.
-//
-// Returns:
-//   - [context.Context]: the context.
-//   - func(): frees the context after the call.
-func within(ctx, life context.Context) (context.Context, func()) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	stop := context.AfterFunc(life, func() { cancel(context.Cause(life)) })
-
-	return ctx, func() {
-		stop()
-		cancel(nil)
-	}
 }

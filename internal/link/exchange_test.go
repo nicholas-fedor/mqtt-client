@@ -1,7 +1,7 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
-package mqtt
+package link
 
 import (
 	"errors"
@@ -20,7 +20,7 @@ func TestExchangerQuotesTheBroker(t *testing.T) {
 	authenticator := &stubAuthenticator{err: map[string]error{
 		"continue": errors.New("server error: a\nb"), "finish": errors.New("server error: c\x1b"),
 	}}
-	exchanger := newExchanger(authenticator)
+	exchanger := NewExchanger(authenticator)
 	challenge := exchanger.packet(packet.ContinueAuthentication, nil)
 
 	_, err := exchanger.answer(t.Context(), challenge)

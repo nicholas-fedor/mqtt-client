@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -19,7 +20,7 @@ type opener struct {
 	// config is the configuration with its defaults.
 	config *Config
 	// exchanger runs the enhanced authentications, or is nil. Any goroutine can use it.
-	exchanger *exchanger
+	exchanger *link.Exchanger
 	// session gets the reason why there is no connection, and tells what can be resumed.
 	session *session.Session
 	// report takes an error that no call returns. It must not wait.
@@ -37,7 +38,7 @@ type opener struct {
 // admission is a connection on which the broker has accepted the client.
 type admission struct {
 	// handshake is the handshake, which has succeeded.
-	handshake *handshake
+	handshake *link.Handshake
 	// terms holds what the session has to know about the connection.
 	terms session.Terms
 	// info describes the connection.
@@ -63,7 +64,7 @@ func newOpener(config *Config, shared *session.Session, report func(failure erro
 	}
 
 	if config.Authenticator != nil {
-		opener.exchanger = newExchanger(config.Authenticator)
+		opener.exchanger = link.NewExchanger(config.Authenticator)
 	}
 
 	return opener
@@ -99,7 +100,7 @@ func (o *opener) discard(ctx context.Context) error {
 		return err
 	}
 
-	visit.handshake.leave()
+	visit.handshake.Leave()
 
 	return nil
 }
@@ -148,21 +149,20 @@ func (o *opener) establish(ctx context.Context) (*admission, error) {
 //   - *admission: the connection.
 //   - error: the reason why there is no connection, or nil.
 func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*admission, error) {
-	request, err := packet.Append(nil, connect.Version, connect)
+	opening, err := link.NewHandshake(connect, o.config.MaximumPacketSize, o.exchanger, newReasonError)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // The error names the packet.
 	}
 
-	conn, err := dial(ctx, o.config.Address, o.config.Dial, o.config.TLS)
+	conn, err := link.Dial(ctx, o.config.Address, o.config.Dial, o.config.TLS)
 	if err != nil {
 		return nil, o.suspect("broker may not expect TLS", err)
 	}
 
-	opening := newHandshake(conn, connect, o.config.MaximumPacketSize, o.exchanger, newReasonError)
-	answer, err := opening.run(ctx, request)
+	answer, err := opening.Run(ctx, conn)
 
 	// A finished TLS handshake is an answer too. A TLS alert or another protocol does not prove the setting right.
-	o.portFits = o.portFits || o.config.TLS != nil || opening.isAnswered()
+	o.portFits = o.portFits || o.config.TLS != nil || opening.IsAnswered()
 
 	if err == nil {
 		info := newConnection(connect, answer)
@@ -171,7 +171,7 @@ func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*admission
 	}
 
 	_, refused := errors.AsType[*ReasonError](err)
-	if opening.isRequested() && !refused {
+	if opening.IsRequested() && !refused {
 		// The broker can have accepted the client and made a new session, which it resumes the next time.
 		o.session.Doubt()
 	}
@@ -248,7 +248,7 @@ func (o *opener) open(ctx context.Context, version Version, credentials Credenti
 		return nil, fmt.Errorf("discarding an unknown session: %w", err)
 	}
 
-	visit.handshake.leave()
+	visit.handshake.Leave()
 
 	return o.shake(ctx, version, credentials)
 }
@@ -269,15 +269,15 @@ func (o *opener) shake(ctx context.Context, version Version, credentials Credent
 	o.clientID = connect.ClientID
 
 	if o.exchanger != nil && version == V5 {
-		err := o.exchanger.begin(ctx)
+		err := o.exchanger.Begin(ctx)
 		if err != nil {
-			return nil, err
+			return nil, err //nolint:wrapcheck // The error says that it comes from the authentication.
 		}
-		defer o.exchanger.end()
+		defer o.exchanger.End()
 
-		connect.Properties.AuthenticationData, err = o.exchanger.start(ctx)
+		connect.Properties.AuthenticationData, err = o.exchanger.Start(ctx)
 		if err != nil {
-			return nil, err
+			return nil, err //nolint:wrapcheck // The error says that it comes from the authentication.
 		}
 	}
 
@@ -287,7 +287,7 @@ func (o *opener) shake(ctx context.Context, version Version, credentials Credent
 	}
 
 	if opened.info.SessionPresent && !o.canResume() {
-		opened.handshake.leave()
+		opened.handshake.Leave()
 
 		return nil, errUnknownSession
 	}
@@ -305,8 +305,8 @@ func (o *opener) shake(ctx context.Context, version Version, credentials Credent
 // Returns:
 //   - error: the error, which starts with the mistake if it is likely.
 func (o *opener) suspect(mistake string, err error) error {
-	ended, ok := errors.AsType[*networkError](err)
-	if !ok || !ended.endedUnanswered || o.portFits {
+	ended, ok := errors.AsType[*link.NetworkError](err)
+	if !ok || !ended.EndedUnanswered || o.portFits {
 		return err
 	}
 

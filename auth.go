@@ -43,5 +43,5 @@ func (c *Client) Reauthenticate(ctx context.Context) error {
 		return err
 	}
 
-	return line.transport.reauthenticate(ctx)
+	return line.transport.Reauthenticate(ctx) //nolint:wrapcheck // It is the reason for the end.
 }

@@ -1,7 +1,7 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
-package mqtt
+package link
 
 import (
 	"context"
@@ -16,18 +16,22 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// handshake opens an MQTT connection on a network connection.
-type handshake struct {
-	// stream reads the packets of the broker.
+// Handshake opens an MQTT connection on a network connection.
+type Handshake struct {
+	// stream reads the packets of the broker. It is nil until the handshake runs.
 	stream *stream
 	// exchanger runs an enhanced authentication, or is nil.
-	exchanger *exchanger
+	exchanger *Exchanger
 	// connect is the CONNECT packet.
 	connect *packet.Connect
 	// refusal returns the error for a refusal by the broker.
 	refusal session.Refusal
 	// writing is the turn to write. It guards requested and ended.
 	writing order.Turn
+	// request holds the bytes of the CONNECT packet.
+	request []byte
+	// maximum is the largest packet to accept in bytes, or 0 for any size.
+	maximum uint32
 	// requested reports that the CONNECT packet is written.
 	requested bool
 	// ended reports that nothing else can be written.
@@ -41,24 +45,92 @@ var (
 	errNeedsTLS = fmt.Errorf("broker expects TLS: %w: TLS alert", packet.ErrMalformed)
 )
 
-// newHandshake returns a handshake that has not begun.
+// NewHandshake returns a handshake that has not begun.
 //
 // Parameters:
-//   - conn: the network connection.
 //   - connect: the CONNECT packet.
-//   - limit: the largest packet to accept in bytes, or 0 for any size.
+//   - maximum: the largest packet to accept in bytes, or 0 for any size.
 //   - exchanger: runs an enhanced authentication, or nil.
 //   - refusal: returns the error for a refusal by the broker.
 //
 // Returns:
-//   - *handshake: the handshake.
-func newHandshake(
-	conn net.Conn, connect *packet.Connect, limit uint32, exchanger *exchanger, refusal session.Refusal,
-) *handshake {
-	return &handshake{
-		stream: newStream(conn, connect.Version, limit), exchanger: exchanger, connect: connect, refusal: refusal,
-		writing: order.NewTurn(), requested: false, ended: false,
+//   - *Handshake: the handshake.
+//   - error: the reason why the CONNECT packet cannot be written, or nil.
+func NewHandshake(
+	connect *packet.Connect, maximum uint32, exchanger *Exchanger, refusal session.Refusal,
+) (*Handshake, error) {
+	request, err := packet.Append(nil, connect.Version, connect)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The error names the packet.
 	}
+
+	return &Handshake{
+		stream: nil, exchanger: exchanger, connect: connect, refusal: refusal,
+		writing: order.NewTurn(), request: request, maximum: maximum, requested: false, ended: false,
+	}, nil
+}
+
+// IsAnswered reports whether the broker has answered in MQTT.
+//
+// Returns:
+//   - bool: true when it has. It is false after a TLS alert or another protocol.
+func (h *Handshake) IsAnswered() bool {
+	return h.stream.first != "" && !h.stream.isForeign()
+}
+
+// IsRequested reports whether the broker can have the CONNECT packet. The caller waits for the end of
+// [Handshake.Run] first.
+//
+// Returns:
+//   - bool: true when the packet is written.
+func (h *Handshake) IsRequested() bool {
+	return h.requested
+}
+
+// Leave ends the connection that the broker has accepted.
+//
+// It takes up to a second. The broker can be busy sending, and closing at once could destroy the DISCONNECT
+// packet before the broker reads it.
+func (h *Handshake) Leave() {
+	defer h.limit().Stop()
+
+	_, _ = h.stream.conn.Write( //nolint:errcheck // The connection is about to close.
+		farewell(h.connect.Version, packet.NormalDisconnection, nil),
+	)
+	_, _ = io.Copy(io.Discard, h.stream.conn) //nolint:errcheck // The same.
+	_ = h.stream.conn.Close()
+}
+
+// Run opens the connection. After an error it closes the network connection.
+//
+// Parameters:
+//   - ctx: bounds the handshake.
+//   - conn: the network connection.
+//
+// Returns:
+//   - *packet.ConnAck: the packet with which the broker accepted the client.
+//   - error: the reason why there is no connection, or nil.
+func (h *Handshake) Run(ctx context.Context, conn net.Conn) (*packet.ConnAck, error) {
+	h.stream = newStream(conn, h.connect.Version, h.maximum)
+
+	stop := context.AfterFunc(ctx, func() {
+		// The broker can have accepted the client a moment ago. It would then publish the will of a client
+		// that disappears.
+		h.close(farewell(h.connect.Version, packet.NormalDisconnection, nil))
+	})
+
+	answer, err := h.converse(ctx)
+	if !stop() && err == nil {
+		err = &NetworkError{Err: errNoAnswer, EndedUnanswered: false}
+	}
+
+	if err != nil {
+		h.close(h.stream.lastWords(err))
+
+		return nil, err
+	}
+
+	return answer, nil
 }
 
 // accept checks the CONNACK packet.
@@ -69,7 +141,7 @@ func newHandshake(
 //
 // Returns:
 //   - error: the reason why the connection cannot be used, or nil.
-func (h *handshake) accept(ctx context.Context, answer *packet.ConnAck) error {
+func (h *Handshake) accept(ctx context.Context, answer *packet.ConnAck) error {
 	if answer.ReasonCode.IsError() {
 		return h.refusal(packet.TypeConnAck, answer.ReasonCode, "", answer.Properties)
 	}
@@ -99,7 +171,7 @@ func (h *handshake) accept(ctx context.Context, answer *packet.ConnAck) error {
 // Returns:
 //   - []byte: the bytes of the answer.
 //   - error: the reason why there is no answer, or nil.
-func (h *handshake) answer(ctx context.Context, challenge *packet.Auth) ([]byte, error) {
+func (h *Handshake) answer(ctx context.Context, challenge *packet.Auth) ([]byte, error) {
 	if h.exchanger == nil {
 		return nil, unexpectedf("AUTH packet")
 	}
@@ -123,7 +195,7 @@ func (h *handshake) answer(ctx context.Context, challenge *packet.Auth) ([]byte,
 // Parameters:
 //   - words: the bytes of a DISCONNECT packet, or none. A broker without the CONNECT packet does not get
 //     them, and only the first call writes any.
-func (h *handshake) close(words []byte) {
+func (h *Handshake) close(words []byte) {
 	defer h.limit().Stop()
 
 	// This cannot take long, because the limit also ends a write that is under way.
@@ -142,12 +214,13 @@ func (h *handshake) close(words []byte) {
 //
 // Parameters:
 //   - ctx: bounds the handshake. Its end closes the network connection.
-//   - request: the bytes of the CONNECT packet.
 //
 // Returns:
 //   - *packet.ConnAck: the packet with which the broker accepted the client.
 //   - error: the reason why there is no connection, or nil.
-func (h *handshake) converse(ctx context.Context, request []byte) (*packet.ConnAck, error) {
+func (h *Handshake) converse(ctx context.Context) (*packet.ConnAck, error) {
+	request := h.request
+
 	for {
 		err := h.write(ctx, request)
 		if err != nil {
@@ -178,41 +251,11 @@ func (h *handshake) converse(ctx context.Context, request []byte) (*packet.ConnA
 	}
 }
 
-// isAnswered reports whether the broker has answered in MQTT.
-//
-// Returns:
-//   - bool: true when it has. It is false after a TLS alert or another protocol.
-func (h *handshake) isAnswered() bool {
-	return h.stream.first != "" && !h.stream.isForeign()
-}
-
-// isRequested reports whether the broker can have the CONNECT packet. The caller waits for the end of run first.
-//
-// Returns:
-//   - bool: true when the packet is written.
-func (h *handshake) isRequested() bool {
-	return h.requested
-}
-
-// leave ends the connection that the broker has accepted.
-//
-// It takes up to a second. The broker can be busy sending, and closing at once could destroy the DISCONNECT
-// packet before the broker reads it.
-func (h *handshake) leave() {
-	defer h.limit().Stop()
-
-	_, _ = h.stream.conn.Write( //nolint:errcheck // The connection is about to close.
-		farewell(h.connect.Version, packet.NormalDisconnection, nil),
-	)
-	_, _ = io.Copy(io.Discard, h.stream.conn) //nolint:errcheck // The same.
-	_ = h.stream.conn.Close()
-}
-
 // limit closes the network connection in a second, which ends every read and write.
 //
 // Returns:
 //   - [*time.Timer]: the timer. The caller has to stop it.
-func (h *handshake) limit() *time.Timer {
+func (h *Handshake) limit() *time.Timer {
 	return time.AfterFunc(drainTime, func() { _ = h.stream.conn.Close() })
 }
 
@@ -224,7 +267,7 @@ func (h *handshake) limit() *time.Timer {
 //
 // Returns:
 //   - error: the description. The next attempt can succeed, unless the server broke the protocol.
-func (h *handshake) lost(ctx context.Context, err error) error {
+func (h *Handshake) lost(ctx context.Context, err error) error {
 	switch {
 	case h.stream.first == tlsAlert:
 		// The error at hand takes the alert for a CONNECT packet.
@@ -232,7 +275,7 @@ func (h *handshake) lost(ctx context.Context, err error) error {
 	case h.stream.isForeign():
 		return fmt.Errorf("server does not speak MQTT: %w", err)
 	case ctx.Err() != nil:
-		return &networkError{err: errNoAnswer, endedUnanswered: false}
+		return &NetworkError{Err: errNoAnswer, EndedUnanswered: false}
 	default:
 	}
 
@@ -241,37 +284,7 @@ func (h *handshake) lost(ctx context.Context, err error) error {
 		return described
 	}
 
-	return &networkError{err: described, endedUnanswered: h.stream.first == ""}
-}
-
-// run opens the connection. After an error it closes the network connection.
-//
-// Parameters:
-//   - ctx: bounds the handshake.
-//   - request: the bytes of the CONNECT packet.
-//
-// Returns:
-//   - *packet.ConnAck: the packet with which the broker accepted the client.
-//   - error: the reason why there is no connection, or nil.
-func (h *handshake) run(ctx context.Context, request []byte) (*packet.ConnAck, error) {
-	stop := context.AfterFunc(ctx, func() {
-		// The broker can have accepted the client a moment ago. It would then publish the will of a client
-		// that disappears.
-		h.close(farewell(h.connect.Version, packet.NormalDisconnection, nil))
-	})
-
-	answer, err := h.converse(ctx, request)
-	if !stop() && err == nil {
-		err = &networkError{err: errNoAnswer, endedUnanswered: false}
-	}
-
-	if err != nil {
-		h.close(h.stream.lastWords(err))
-
-		return nil, err
-	}
-
-	return answer, nil
+	return &NetworkError{Err: described, EndedUnanswered: h.stream.first == ""}
 }
 
 // unsent describes an error of a write.
@@ -285,7 +298,7 @@ func (h *handshake) run(ctx context.Context, request []byte) (*packet.ConnAck, e
 //
 // Returns:
 //   - error: the refusal of the broker, or else the description of the error.
-func (h *handshake) unsent(ctx context.Context, failure error) error {
+func (h *Handshake) unsent(ctx context.Context, failure error) error {
 	defer h.limit().Stop()
 
 	received, _ := h.stream.next() //nolint:errcheck // The failed write is the reason, and this error follows from it.
@@ -306,7 +319,7 @@ func (h *handshake) unsent(ctx context.Context, failure error) error {
 //
 // Returns:
 //   - error: the reason why the packet is not written, or nil.
-func (h *handshake) write(ctx context.Context, request []byte) error {
+func (h *Handshake) write(ctx context.Context, request []byte) error {
 	err := h.writing.Take(ctx)
 	if err != nil {
 		return err //nolint:wrapcheck // It is the cause of the end of the context.

@@ -1,7 +1,7 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
-package mqtt
+package link
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
 )
 
-// dial opens the network connection.
+// Dial opens the network connection.
 //
 // Parameters:
 //   - ctx: bounds the opening. The connection outlives it.
@@ -25,7 +25,7 @@ import (
 // Returns:
 //   - [net.Conn]: the connection, after the TLS handshake if there is one.
 //   - error: an error of the dial function or of TLS, or nil.
-func dial(
+func Dial(
 	ctx context.Context, address string, open func(ctx context.Context, network, address string) (net.Conn, error),
 	settings *tls.Config,
 ) (net.Conn, error) {
@@ -37,7 +37,7 @@ func dial(
 	if err != nil {
 		err = fmt.Errorf("opening the connection: %w", errtext.Wrap(err))
 
-		return nil, &networkError{err: err, endedUnanswered: false}
+		return nil, &NetworkError{Err: err, EndedUnanswered: false}
 	}
 
 	if settings == nil {
@@ -60,7 +60,7 @@ func dial(
 			// The first message of the broker settles the version of TLS.
 			unanswered := secured.ConnectionState().Version == 0
 
-			err = &networkError{err: err, endedUnanswered: unanswered && ctx.Err() == nil}
+			err = &NetworkError{Err: err, EndedUnanswered: unanswered && ctx.Err() == nil}
 		}
 
 		return nil, err

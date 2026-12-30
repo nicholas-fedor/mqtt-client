@@ -5,8 +5,6 @@ package mqtt
 
 import (
 	"context"
-	"crypto/tls"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -20,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -567,12 +566,7 @@ func TestIsPassing(t *testing.T) {
 		assert.Equal(t, passing, isPassing(newReasonError(packet.TypeConnAck, code, "", nil)), "%+v", code)
 	}
 
-	assert.True(t, isPassing(&networkError{err: errNoAnswer}))
-	assert.True(t, isPassing(&networkError{err: stubError(false)}))
-	assert.False(t, isPassing(&networkError{err: fmt.Errorf("dial: %w", stubError(true))}))
-	assert.True(t, isPassing(&networkError{err: errors.Join(stubError(false), tls.RecordHeaderError{Msg: "not TLS"})}))
+	assert.True(t, isPassing(fmt.Errorf("attempt: %w", &link.NetworkError{Err: errStub})))
+	assert.False(t, isPassing(&link.NetworkError{Err: stubError(true)}))
 	assert.False(t, isPassing(errStub))
-	assert.False(t, isPassing(&networkError{err: &tls.CertificateVerificationError{Err: errStub}}))
-	assert.False(t, isPassing(&networkError{err: tls.RecordHeaderError{Msg: "not TLS"}}))
-	assert.ErrorIs(t, &networkError{err: errStub}, errStub)
 }

@@ -1,7 +1,7 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
-package mqtt
+package link
 
 import (
 	"cmp"
@@ -13,24 +13,76 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// exchanger runs the exchanges of an authenticator, one at a time. Its errors are ready for the caller
+// Authenticator carries out an enhanced authentication.
+//
+// One exchange calls Start, then Continue for each challenge, then Finish. An error from a method ends the connection.
+type Authenticator interface {
+	// Method returns the name of the authentication method.
+	Method() string
+	// Start begins an exchange and returns the first data for the broker, or nil for none.
+	Start(ctx context.Context) ([]byte, error)
+	// Continue answers a challenge of the broker.
+	Continue(ctx context.Context, challenge []byte) ([]byte, error)
+	// Finish gets the data that comes with the success, or nil.
+	Finish(ctx context.Context, data []byte) error
+}
+
+// Exchanger runs the exchanges of an authenticator, one at a time. Its errors are ready for the caller
 // and for the broker.
-type exchanger struct {
+type Exchanger struct {
 	// authenticator is the authenticator of the application.
 	authenticator Authenticator
 	// turn is taken during an exchange.
 	turn order.Turn
 }
 
-// newExchanger returns an exchanger without an exchange under way.
+// NewExchanger returns an exchanger without an exchange under way.
 //
 // Parameters:
 //   - authenticator: carries out the exchanges.
 //
 // Returns:
-//   - *exchanger: the exchanger.
-func newExchanger(authenticator Authenticator) *exchanger {
-	return &exchanger{authenticator: authenticator, turn: order.NewTurn()}
+//   - *Exchanger: the exchanger.
+func NewExchanger(authenticator Authenticator) *Exchanger {
+	return &Exchanger{authenticator: authenticator, turn: order.NewTurn()}
+}
+
+// Begin waits until no other exchange is under way.
+//
+// Parameters:
+//   - ctx: bounds the wait.
+//
+// Returns:
+//   - error: the cause of the end of the context, or nil. The caller then has to end the exchange.
+func (e *Exchanger) Begin(ctx context.Context) error {
+	err := e.turn.Take(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for another authentication: %w", err)
+	}
+
+	return nil
+}
+
+// End lets another exchange begin.
+func (e *Exchanger) End() {
+	e.turn.Pass()
+}
+
+// Start gets the first data from the authenticator.
+//
+// Parameters:
+//   - ctx: ends the exchange.
+//
+// Returns:
+//   - []byte: the data, or nil.
+//   - error: the error of the authenticator, or nil.
+func (e *Exchanger) Start(ctx context.Context) ([]byte, error) {
+	data, err := e.authenticator.Start(ctx)
+	if err != nil {
+		return nil, e.failure(err)
+	}
+
+	return data, nil
 }
 
 // answer answers a challenge of the broker.
@@ -42,7 +94,7 @@ func newExchanger(authenticator Authenticator) *exchanger {
 // Returns:
 //   - *packet.Auth: the answer.
 //   - error: the reason why there is no answer, or nil.
-func (e *exchanger) answer(ctx context.Context, challenge *packet.Auth) (*packet.Auth, error) {
+func (e *Exchanger) answer(ctx context.Context, challenge *packet.Auth) (*packet.Auth, error) {
 	if challenge.ReasonCode != packet.ContinueAuthentication {
 		return nil, unexpectedf("AUTH packet with the reason %s", challenge.ReasonCode)
 	}
@@ -60,22 +112,6 @@ func (e *exchanger) answer(ctx context.Context, challenge *packet.Auth) (*packet
 	return e.packet(packet.ContinueAuthentication, data), nil
 }
 
-// begin waits until no other exchange is under way.
-//
-// Parameters:
-//   - ctx: bounds the wait.
-//
-// Returns:
-//   - error: the cause of the end of the context, or nil. The caller then has to end the exchange.
-func (e *exchanger) begin(ctx context.Context) error {
-	err := e.turn.Take(ctx)
-	if err != nil {
-		return fmt.Errorf("waiting for another authentication: %w", err)
-	}
-
-	return nil
-}
-
 // check checks that a packet of the broker names the authentication method of the client.
 //
 // Parameters:
@@ -83,18 +119,13 @@ func (e *exchanger) begin(ctx context.Context) error {
 //
 // Returns:
 //   - error: a [packet.ErrProtocol], or nil.
-func (e *exchanger) check(properties *packet.Properties) error {
+func (e *Exchanger) check(properties *packet.Properties) error {
 	method := cmp.Or(properties, new(packet.Properties)).AuthenticationMethod
 	if method != e.authenticator.Method() {
 		return unexpectedf("authentication method %s", errtext.Quote(method))
 	}
 
 	return nil
-}
-
-// end lets another exchange begin.
-func (e *exchanger) end() {
-	e.turn.Pass()
 }
 
 // failure describes an error of the authenticator, or one that keeps its data from the broker.
@@ -104,7 +135,7 @@ func (e *exchanger) end() {
 //
 // Returns:
 //   - error: the description.
-func (e *exchanger) failure(err error) error {
+func (e *Exchanger) failure(err error) error {
 	return &reportedError{err: fmt.Errorf("authentication: %w", err), code: packet.UnspecifiedError}
 }
 
@@ -116,7 +147,7 @@ func (e *exchanger) failure(err error) error {
 //
 // Returns:
 //   - error: the error of the authenticator, or nil.
-func (e *exchanger) finish(ctx context.Context, properties *packet.Properties) error {
+func (e *Exchanger) finish(ctx context.Context, properties *packet.Properties) error {
 	err := e.authenticator.Finish(ctx, cmp.Or(properties, new(packet.Properties)).AuthenticationData)
 	if err != nil {
 		return e.failure(errtext.Wrap(err))
@@ -133,30 +164,13 @@ func (e *exchanger) finish(ctx context.Context, properties *packet.Properties) e
 //
 // Returns:
 //   - *packet.Auth: the packet.
-func (e *exchanger) packet(code packet.ReasonCode, data []byte) *packet.Auth {
+func (e *Exchanger) packet(code packet.ReasonCode, data []byte) *packet.Auth {
 	properties := new(packet.Properties)
 
 	properties.AuthenticationMethod = e.authenticator.Method()
 	properties.AuthenticationData = data
 
 	return &packet.Auth{Properties: properties, ReasonCode: code}
-}
-
-// start gets the first data from the authenticator.
-//
-// Parameters:
-//   - ctx: ends the exchange.
-//
-// Returns:
-//   - []byte: the data, or nil.
-//   - error: the error of the authenticator, or nil.
-func (e *exchanger) start(ctx context.Context) ([]byte, error) {
-	data, err := e.authenticator.Start(ctx)
-	if err != nil {
-		return nil, e.failure(err)
-	}
-
-	return data, nil
 }
 
 // succeed acts on the AUTH packet with which the broker ends a re-authentication.
@@ -167,7 +181,7 @@ func (e *exchanger) start(ctx context.Context) ([]byte, error) {
 //
 // Returns:
 //   - error: a [packet.ErrProtocol] when it names another method, the error of the authenticator, or nil.
-func (e *exchanger) succeed(ctx context.Context, success *packet.Auth) error {
+func (e *Exchanger) succeed(ctx context.Context, success *packet.Auth) error {
 	if success.Properties != nil {
 		err := e.check(success.Properties)
 		if err != nil {
@@ -178,6 +192,31 @@ func (e *exchanger) succeed(ctx context.Context, success *packet.Auth) error {
 	return e.finish(ctx, success.Properties)
 }
 
+// Reauthenticate authenticates the client again, after any exchange that is under way. A failure ends the connection.
+//
+// Parameters:
+//   - ctx: bounds the exchange, which also ends with the connection.
+//
+// Returns:
+//   - error: the reason why the authentication failed, or nil.
+func (t *Transport) Reauthenticate(ctx context.Context) error {
+	ctx, release := Within(ctx, t.life)
+	defer release()
+
+	err := t.exchanger.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer t.exchanger.End()
+
+	err = t.authenticate(ctx)
+	if err != nil {
+		return t.forfeit(err)
+	}
+
+	return nil
+}
+
 // authenticate authenticates the client again. The caller has begun the exchange.
 //
 // Parameters:
@@ -185,13 +224,13 @@ func (e *exchanger) succeed(ctx context.Context, success *packet.Auth) error {
 //
 // Returns:
 //   - error: the reason why the authentication failed, or nil.
-func (t *transport) authenticate(ctx context.Context) error {
-	if !t.isOpen() {
+func (t *Transport) authenticate(ctx context.Context) error {
+	if !t.IsOpen() {
 		// The connection has begun to end while the call waited for its turn.
-		return t.reason()
+		return t.Reason()
 	}
 
-	data, err := t.exchanger.start(ctx)
+	data, err := t.exchanger.Start(ctx)
 	if err != nil {
 		return err
 	}
@@ -229,7 +268,7 @@ func (t *transport) authenticate(ctx context.Context) error {
 //
 // Parameters:
 //   - challenges: takes the packets, or nil when none can come.
-func (t *transport) expectChallenges(challenges chan<- *packet.Auth) {
+func (t *Transport) expectChallenges(challenges chan<- *packet.Auth) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -244,16 +283,16 @@ func (t *transport) expectChallenges(challenges chan<- *packet.Auth) {
 //
 // Returns:
 //   - error: the reason for the end of the connection, or the failed write as long as that is not decided.
-func (t *transport) forfeit(failure error) error {
+func (t *Transport) forfeit(failure error) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if t.isOpen() {
+	if t.IsOpen() {
 		// Only 5.0 has an authentication, so there is always a DISCONNECT packet.
 		t.decide(lost(failure), t.stream.lastWords(failure))
 	}
 
-	return t.reason()
+	return t.Reason()
 }
 
 // passChallenge passes an AUTH packet to the re-authentication that waits for it. It ignores the packet when the client
@@ -264,11 +303,11 @@ func (t *transport) forfeit(failure error) error {
 //
 // Returns:
 //   - error: a [packet.ErrProtocol] when nothing waits for it, or nil.
-func (t *transport) passChallenge(challenge *packet.Auth) error {
+func (t *Transport) passChallenge(challenge *packet.Auth) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if !t.isOpen() {
+	if !t.IsOpen() {
 		return nil
 	}
 
@@ -280,31 +319,6 @@ func (t *transport) passChallenge(challenge *packet.Auth) error {
 	}
 }
 
-// reauthenticate authenticates the client again, after any exchange that is under way. A failure ends the connection.
-//
-// Parameters:
-//   - ctx: bounds the exchange, which also ends with the connection.
-//
-// Returns:
-//   - error: the reason why the authentication failed, or nil.
-func (t *transport) reauthenticate(ctx context.Context) error {
-	ctx, release := within(ctx, t.life)
-	defer release()
-
-	err := t.exchanger.begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer t.exchanger.end()
-
-	err = t.authenticate(ctx)
-	if err != nil {
-		return t.forfeit(err)
-	}
-
-	return nil
-}
-
 // send passes a packet that does not belong to the session to the writer.
 //
 // Parameters:
@@ -312,12 +326,12 @@ func (t *transport) reauthenticate(ctx context.Context) error {
 //
 // Returns:
 //   - error: the reason why the packet cannot be sent, or nil.
-func (t *transport) send(next packet.Packet) error {
+func (t *Transport) send(next packet.Packet) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if !t.isOpen() {
-		return t.reason()
+	if !t.IsOpen() {
+		return t.Reason()
 	}
 
 	outgoing, err := t.terms.Append(t.outgoing, next)

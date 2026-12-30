@@ -6,9 +6,9 @@ package mqtt
 import (
 	"cmp"
 	"errors"
-	"fmt"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
+	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -31,23 +31,14 @@ type ReasonError struct {
 	Code ReasonCode
 }
 
-// reportedError is an error with the reason code that the broker gets for it. An error of the packet package
-// has one without this.
-type reportedError struct {
-	// err is the error.
-	err error
-	// code is the reason code for the broker.
-	code ReasonCode
-}
-
 // The errors of the client. An error that a method returns can wrap more than one of them.
 var (
 	// ErrConfig reports a configuration that cannot work.
 	ErrConfig = errors.New("invalid configuration")
 	// ErrClosed reports that the client was disconnected or has stopped. [Client.Err] tells why.
-	ErrClosed = errors.New("client is closed")
+	ErrClosed = link.ErrClosed
 	// ErrConnectionLost reports that the connection ended before the broker answered.
-	ErrConnectionLost = errors.New("connection lost")
+	ErrConnectionLost = link.ErrConnectionLost
 	// ErrUnconfirmed reports a message that was sent and not acknowledged. The broker may have it.
 	ErrUnconfirmed = session.ErrUnconfirmed
 	// ErrSessionLost reports a message whose session the broker has lost. It is an [ErrUnconfirmed] too.
@@ -97,18 +88,6 @@ func (e *ReasonError) Error() string {
 	return text
 }
 
-// isPlainClose reports whether the application asked for the end, as opposed to an error.
-//
-// Parameters:
-//   - reason: why the client or the connection ended.
-//
-// Returns:
-//   - bool: true for the bare [ErrClosed]. An error that wraps it, such as one of another client, is a
-//     failure.
-func isPlainClose(reason error) bool {
-	return reason == ErrClosed //nolint:errorlint,err113 // Only the bare error says that there is no failure.
-}
-
 // newReasonError returns the [ReasonError] of a packet.
 //
 // Parameters:
@@ -126,32 +105,4 @@ func newReasonError(kind packet.Type, code ReasonCode, subject string, propertie
 		Subject: subject, Reason: properties.ReasonString, ServerReference: properties.ServerReference,
 		UserProperties: properties.UserProperties, Packet: kind, Code: code,
 	}
-}
-
-// Error describes the error.
-//
-// Returns:
-//   - string: the text of the error that it holds.
-func (r *reportedError) Error() string {
-	return r.err.Error()
-}
-
-// Unwrap returns the error that it holds.
-//
-// Returns:
-//   - error: the error.
-func (r *reportedError) Unwrap() error {
-	return r.err
-}
-
-// unexpectedf returns a [packet.ErrProtocol] for something that the broker must not send.
-//
-// Parameters:
-//   - format: the format of what the broker sent.
-//   - args: the values of the format.
-//
-// Returns:
-//   - error: the error.
-func unexpectedf(format string, args ...any) error {
-	return fmt.Errorf("%w: unexpected %s", packet.ErrProtocol, fmt.Sprintf(format, args...))
 }

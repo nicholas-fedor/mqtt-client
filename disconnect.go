@@ -118,7 +118,7 @@ func (c *Client) EndSession(ctx context.Context) error {
 func (c *Client) end(
 	ctx context.Context, line *line, code ReasonCode, properties *packet.Properties,
 ) (bool, error) {
-	first := line != nil && line.transport.leave(code, properties)
+	first := line != nil && line.transport.Leave(code, properties)
 	isOver := func() bool { return c.isOver(line) }
 
 	err := c.await(ctx, isOver)
@@ -131,17 +131,17 @@ func (c *Client) end(
 	}
 
 	if err != nil {
-		line.transport.close()
+		line.transport.Close()
 
 		_ = c.await(context.WithoutCancel(ctx), isOver) //nolint:errcheck // Its context does not end.
 	}
 
-	failure := line.transport.outcome()
+	failure := line.transport.Outcome()
 	if err != nil && failure != nil {
 		return false, fmt.Errorf("%w: %w", err, failure)
 	}
 
-	return first && failure == nil, failure
+	return first && failure == nil, failure //nolint:wrapcheck // The error says what failed.
 }
 
 // isOver reports whether a connection has ended and nobody is busy with it. The caller holds mu.

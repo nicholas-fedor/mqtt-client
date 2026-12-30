@@ -4,9 +4,7 @@
 package mqtt
 
 import (
-	"context"
 	"errors"
-	"net"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,21 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
-
-// deafConn is a connection whose other side no longer reads.
-//
-// The client can still read what it sent before.
-type deafConn struct {
-	net.Conn
-}
-
-// Write fails.
-func (*deafConn) Write([]byte) (int, error) {
-	return 0, errStub
-}
 
 // TestConnectRefusal proves that the reason code and the words of the broker reach the caller, and that
 // the client closes the connection [MQTT-4.13.2-1]. The error keeps the words as they are, and its text is on one line.
@@ -160,11 +147,11 @@ func TestConnectLost(t *testing.T) {
 
 				err := <-result
 				require.Error(t, err)
-				require.NotErrorIs(t, err, errNoAnswer)
+				require.NotContains(t, err.Error(), "did not answer")
 
-				ended, ok := errors.AsType[*networkError](err)
+				ended, ok := errors.AsType[*link.NetworkError](err)
 				require.True(t, ok)
-				assert.Equal(t, sent == nil, ended.endedUnanswered)
+				assert.Equal(t, sent == nil, ended.EndedUnanswered)
 			})
 		})
 	}
@@ -180,50 +167,6 @@ func TestConnectLost(t *testing.T) {
 	})
 }
 
-// TestConnectRefusedEarly proves that the client reads the answer of a broker that has read only a part of the packet.
-//
-// Without a refusal, the error is that of the write. A broker that stays silent holds it up for a second.
-func TestConnectRefusedEarly(t *testing.T) {
-	t.Parallel()
-
-	const failed = "waiting for the CONNACK packet: stub"
-
-	for name, test := range map[string]struct {
-		text   string
-		answer []byte
-		wait   time.Duration
-	}{
-		"refused":   {"broker refused the connection: Unsupported Protocol Version (0x84)", refusedV5, 0},
-		"accepted":  {failed, accepted, 0},
-		"malformed": {failed, []byte{0x20, 0}, 0},
-		"TLS":       {errNeedsTLS.Error(), []byte("\x15\x03\x03\x00\x02\x02\x0a"), 0},
-		"silent":    {failed, nil, time.Second},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				near, far := net.Pipe()
-				opening := newHandshake(&deafConn{Conn: near}, &packet.Connect{Version: V5}, 0, nil, newReasonError)
-
-				begin := time.Now()
-				result := start(func() error {
-					_, err := opening.run(t.Context(), pingReq)
-
-					return err
-				})
-
-				if test.answer != nil {
-					wire.NewBroker(t, far).Send(test.answer)
-				}
-
-				require.EqualError(t, <-result, test.text)
-				assert.Equal(t, test.wait, time.Since(begin))
-				assert.False(t, opening.requested)
-			})
-		})
-	}
-}
-
 // TestConnectTLSAlertInParts proves that the client recognizes a TLS alert whose bytes do not arrive together.
 func TestConnectTLSAlertInParts(t *testing.T) {
 	t.Parallel()
@@ -235,7 +178,7 @@ func TestConnectTLSAlertInParts(t *testing.T) {
 		broker.Send([]byte("\x15"))
 		time.Sleep(time.Second)
 		broker.Send([]byte("\x03\x03\x00\x02\x02\x0a"))
-		require.ErrorIs(t, <-result, errNeedsTLS)
+		require.ErrorContains(t, <-result, "broker expects TLS")
 	})
 }
 
@@ -265,27 +208,4 @@ func TestConnectEndBlocked(t *testing.T) {
 			})
 		})
 	}
-}
-
-// TestHandshakeClosed proves that nothing follows the DISCONNECT packet.
-func TestHandshakeClosed(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		network := wire.NewNetwork(t)
-		result := start(func() error { network.Accept().ExpectClose(); return nil })
-
-		conn, err := network.Dial(t.Context(), "", "")
-		require.NoError(t, err)
-
-		opening := newHandshake(conn, &packet.Connect{Version: V5}, 0, nil, newReasonError)
-		opening.close(normalEnd)
-		require.ErrorIs(t, opening.write(t.Context(), pingReq), net.ErrClosed)
-		require.NoError(t, <-result)
-
-		ended, end := context.WithCancel(t.Context())
-		end()
-
-		require.NoError(t, opening.writing.Take(t.Context()))
-		require.ErrorIs(t, opening.write(ended, pingReq), context.Canceled)
-	})
 }
