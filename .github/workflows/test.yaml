@@ -75,7 +75,7 @@ jobs:
       - name: Run Tests
         working-directory: ${{ matrix.module }}
         run: |
-          go test -race -timeout 5m -v -coverprofile="coverage.out" -covermode atomic ./...
+          go test -race -timeout 5m -v -coverpkg="./..." -coverprofile="coverage.out" -covermode atomic ./...
 
       - name: Upload Coverage Report to Codecov
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
@@ -113,7 +113,7 @@ jobs:
         run: |
           node="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
           for module in . websocket; do
-            (cd "$module" && GOOS=js GOARCH=wasm go test -exec="$node" -timeout 5m -v -coverprofile=coverage.out ./...)
+            (cd "$module" && GOOS=js GOARCH=wasm go test -exec="$node" -timeout 5m -v -coverpkg=./... -coverprofile=coverage.out ./...)
           done
 
       - name: Upload Coverage Report to Codecov

@@ -37,7 +37,7 @@ func TestSendOrder(t *testing.T) {
 
 	// Only the end of an exchange makes room. Nothing but messages waits for that [MQTT-3.3.4-8].
 	rig.handle(&packet.PubRec{PacketID: 2})
-	rig.Unsubscribe(&packet.Unsubscribe{Filters: []string{"x"}})
+	rig.unsubscribe(&packet.Unsubscribe{Filters: []string{"x"}})
 	rig.expect(&packet.PubRel{PacketID: 2}, &packet.Unsubscribe{Filters: []string{"x"}, PacketID: 3})
 
 	rig.handle(&packet.PubComp{PacketID: 2})
@@ -57,7 +57,7 @@ func TestSendWithoutIdentifier(t *testing.T) {
 	}
 
 	rig.publish("a", packet.AtLeastOnce)
-	rig.Subscribe(subscribeTo(0, "a"))
+	rig.subscribe(subscribeTo(0, "a"))
 	rig.expect()
 
 	rig.outbox.identifiers.release(5)
@@ -176,9 +176,9 @@ func TestSendBatches(t *testing.T) {
 	}
 
 	assert.Len(t, rig.next(), 2)
-	assert.True(t, rig.Ready())
+	assert.True(t, rig.ready())
 	assert.Len(t, rig.next(), 1)
-	assert.False(t, rig.Ready())
+	assert.False(t, rig.ready())
 }
 
 // TestSendUnstorable proves that a message whose record would be too large is not sent.

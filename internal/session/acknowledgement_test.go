@@ -28,7 +28,7 @@ func TestPublishAtLeastOnce(t *testing.T) {
 	assertDelivered(t, sent)
 	assert.Equal(t, Outcome{Code: packet.NoMatchingSubscribers, Properties: properties}, sent.Outcome())
 
-	assert.True(t, rig.Ready(), "the record has to go")
+	assert.True(t, rig.ready(), "the record has to go")
 	rig.next()
 	assert.NotContains(t, rig.records, "message/1")
 }
@@ -123,7 +123,7 @@ func TestUnexpectedAnswer(t *testing.T) {
 	rig.publish("a", packet.AtLeastOnce)
 	rig.publish("b", packet.ExactlyOnce)
 	rig.publish("c", packet.ExactlyOnce)
-	rig.Subscribe(subscribeTo(0, "a", "b"))
+	rig.subscribe(subscribeTo(0, "a", "b"))
 	rig.next()
 	rig.handle(&packet.PubRec{PacketID: 4})
 
@@ -137,7 +137,7 @@ func TestUnexpectedAnswer(t *testing.T) {
 		"packet for a broker":             &packet.PingReq{},
 		"message":                         message("a", packet.AtMostOnce, 0),
 	} {
-		require.ErrorIs(t, rig.Handle(received), packet.ErrProtocol, name)
+		require.ErrorIs(t, rig.state.handle(received), packet.ErrProtocol, name)
 	}
 }
 
@@ -149,7 +149,7 @@ func TestReceivedAfterClose(t *testing.T) {
 	rig := connected(t, func(*Terms) {})
 	rig.publish("a", packet.ExactlyOnce)
 	rig.next()
-	rig.Close(errStub)
+	rig.close(errStub)
 
 	rig.handle(&packet.PubRec{PacketID: 1})
 	rig.expect()

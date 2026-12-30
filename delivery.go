@@ -104,7 +104,7 @@ func (d *Delivery) Reject(code ReasonCode, reason string) error {
 		return nil
 	}
 
-	return d.consumer.session.acknowledge(d.received, code, reason)
+	return d.consumer.session.Acknowledge(d.received, code, reason) //nolint:wrapcheck // The error names the packet.
 }
 
 // expiry returns the [Message.Expiry] of a received message.

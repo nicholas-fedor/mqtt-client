@@ -88,8 +88,8 @@ var (
 	ErrExpired = errors.New("message expired")
 )
 
-// ErrFull reports that the queue has no room for another message.
-var ErrFull = errors.New("queue is full")
+// errFull reports that the queue has no room for another message.
+var errFull = errors.New("queue is full")
 
 // Size returns the memory that a message takes while it waits.
 //

@@ -15,7 +15,7 @@ type link struct {
 	// failure is the reason why the connection has to end, or nil.
 	failure error
 	// changes holds what has to be stored. It is nil when there is nothing.
-	changes Changes
+	changes changes
 	// keys holds the keys of the records that are in the store once the changes are.
 	keys map[string]struct{}
 	// answers holds the bytes of the acknowledgements that wait for the next batch.
@@ -24,7 +24,7 @@ type link struct {
 	terms Terms
 	// open reports that there is a connection.
 	open bool
-	// stored reports that the caller stores a session that outlives its connection.
+	// stored reports that there is a store for a session that outlives its connection.
 	stored bool
 }
 
@@ -70,7 +70,7 @@ func (l *link) begin(terms Terms) {
 //   - record: the content, or nil to delete it.
 func (l *link) change(key string, record []byte) {
 	if l.changes == nil {
-		l.changes = Changes{}
+		l.changes = changes{}
 	}
 
 	l.changes[key] = record
@@ -86,7 +86,7 @@ func (l *link) clear() {
 // durable reports whether changes have to be stored.
 //
 // Returns:
-//   - bool: true when the session outlives the connection and the caller stores it.
+//   - bool: true when the session outlives the connection and there is a store for it.
 func (l *link) durable() bool {
 	return l.stored && l.terms.Lasting
 }

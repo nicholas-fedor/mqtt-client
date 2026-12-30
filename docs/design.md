@@ -230,13 +230,13 @@ The browser hides the reason why a connection fails, so that a page cannot explo
 
 ### Decisions Without Goroutines
 
-The [session](../internal/session) package decides what to send and what a packet from the broker means. It has no goroutine, no lock and no connection, and it gets the time as an argument. A test can therefore run thousands of broken connections in a second and repeat each one exactly.
+The state in the [session](../internal/session) package decides what to send and what a packet from the broker means. It has no goroutine, no lock and no connection, and it gets the time as an argument. A test can therefore run thousands of broken connections in a second and repeat each one exactly.
 
-Waiting is left to the client. A message has a channel that closes when its outcome is known, and the call that waits watches that channel, its context and nothing else.
+The session around it holds the lock and the store. Waiting is left to the call. A message has a channel that closes when its outcome is known, and the call that waits watches that channel, its context and nothing else.
 
 ### Changes Before Packets
 
-A packet can promise something that has to survive a restart. A PUBREC packet promises that the client has the message. A PUBLISH packet at QoS 1 uses a packet identifier that nothing else may take. The session hands out each batch of packets together with the changes behind them. The client stores the changes first and writes the packets after that.
+A packet can promise something that has to survive a restart. A PUBREC packet promises that the client has the message. A PUBLISH packet at QoS 1 uses a packet identifier that nothing else may take. The state hands out each batch of packets together with the changes behind them. The session stores the changes first, and the client writes the packets after that.
 
 One batch has one set of changes, so a store that flushes to the disk does so once for up to 64 KiB of packets. A message at QoS 1 that a batch sends and an earlier answer that it follows share that flush.
 

@@ -13,11 +13,11 @@ import (
 func TestChanges(t *testing.T) {
 	t.Parallel()
 
-	save, remove := Changes{"a": []byte("1"), "b": nil}.Split()
+	save, remove := changes{"a": []byte("1"), "b": nil}.split()
 	assert.Equal(t, map[string][]byte{"a": []byte("1")}, save)
 	assert.Equal(t, []string{"b"}, remove)
 
-	save, remove = Changes(nil).Split()
+	save, remove = changes(nil).split()
 	assert.Empty(t, save)
 	assert.Empty(t, remove)
 }

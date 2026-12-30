@@ -17,7 +17,7 @@ import (
 func (r *rig) receive(publish *packet.Publish) *Delivery {
 	r.t.Helper()
 
-	delivery, err := r.Receive(publish)
+	delivery, err := r.state.receive(publish)
 	require.NoError(r.t, err)
 
 	return delivery
@@ -28,7 +28,7 @@ func (r *rig) acknowledge(deliveries ...*Delivery) {
 	r.t.Helper()
 
 	for _, delivery := range deliveries {
-		require.NoError(r.t, r.Acknowledge(delivery, packet.Success, ""))
+		require.NoError(r.t, r.state.acknowledge(delivery, packet.Success, ""))
 	}
 }
 
@@ -96,7 +96,7 @@ func TestReceiveRefused(t *testing.T) {
 			rig.next()
 
 			refused := rig.receive(message("a", qos, 1))
-			require.NoError(t, rig.Acknowledge(refused, packet.QuotaExceeded, "full"))
+			require.NoError(t, rig.state.acknowledge(refused, packet.QuotaExceeded, "full"))
 
 			properties := &packet.Properties{ReasonString: "full"}
 			if qos == packet.AtLeastOnce {
@@ -120,8 +120,8 @@ func TestReceiveRefusedIn311(t *testing.T) {
 	rig.next()
 
 	delivery := rig.receive(message("a", packet.AtLeastOnce, 1))
-	require.ErrorIs(t, rig.Acknowledge(delivery, packet.NotAuthorized, ""), packet.ErrUnsupported)
-	require.ErrorIs(t, rig.Acknowledge(delivery, packet.Success, "done"), packet.ErrUnsupported)
+	require.ErrorIs(t, rig.state.acknowledge(delivery, packet.NotAuthorized, ""), packet.ErrUnsupported)
+	require.ErrorIs(t, rig.state.acknowledge(delivery, packet.Success, "done"), packet.ErrUnsupported)
 	rig.expect()
 	rig.acknowledge(delivery)
 	rig.expect(&packet.PubAck{PacketID: 1})
@@ -137,7 +137,7 @@ func TestReceiveRefusedBefore311(t *testing.T) {
 	rig.receive(message("a", packet.AtLeastOnce, 1))
 
 	refused := rig.receive(message("b", packet.AtLeastOnce, 2))
-	require.NoError(t, rig.Acknowledge(refused, packet.NotAuthorized, "no"))
+	require.NoError(t, rig.state.acknowledge(refused, packet.NotAuthorized, "no"))
 	rig.expect()
 
 	rig.terms.Version = packet.V311
@@ -155,7 +155,7 @@ func TestReceiveReasonTooLong(t *testing.T) {
 	rig.next()
 
 	delivery := rig.receive(message("a", packet.AtLeastOnce, 1))
-	require.NoError(t, rig.Acknowledge(delivery, packet.NotAuthorized, strings.Repeat("a", 50)))
+	require.NoError(t, rig.state.acknowledge(delivery, packet.NotAuthorized, strings.Repeat("a", 50)))
 	rig.expect(&packet.PubAck{PacketID: 1, ReasonCode: packet.NotAuthorized})
 }
 
@@ -243,7 +243,7 @@ func TestReceiveWhileHandling(t *testing.T) {
 	working, finished := rig.receive(message("a", packet.AtLeastOnce, 1)), rig.receive(message("b", packet.ExactlyOnce, 2))
 	replaced := rig.receive(message("c", packet.AtLeastOnce, 3))
 
-	rig.End(errStub)
+	rig.end(errStub)
 	rig.acknowledge(finished)
 	rig.begin()
 	rig.next()
@@ -298,14 +298,14 @@ func TestReceiveLimit(t *testing.T) {
 	rig.receive(message("b", packet.AtLeastOnce, 2))
 	rig.receive(message("c", packet.AtMostOnce, 0))
 
-	_, err := rig.Receive(message("d", packet.AtLeastOnce, 3))
+	_, err := rig.state.receive(message("d", packet.AtLeastOnce, 3))
 	require.ErrorIs(t, err, packet.ErrReceiveMaximum)
 
 	rig.reconnect()
 	assert.NotNil(t, rig.receive(repeated("d", packet.AtLeastOnce, 3)), "the application did not get it before")
 	assert.NotNil(t, rig.receive(message("e", packet.AtLeastOnce, 4)))
 
-	_, err = rig.Receive(repeated("b", packet.AtLeastOnce, 2))
+	_, err = rig.state.receive(repeated("b", packet.AtLeastOnce, 2))
 	require.ErrorIs(t, err, packet.ErrReceiveMaximum)
 
 	rig = connected(t, func(terms *Terms) { terms.ReceiveMaximum = 0 })
@@ -325,7 +325,7 @@ func TestReceiveIdentifierInUse(t *testing.T) {
 	for _, publish := range []*packet.Publish{
 		message("b", packet.AtLeastOnce, 1), repeated("b", packet.ExactlyOnce, 1),
 	} {
-		_, err := rig.Receive(publish)
+		_, err := rig.state.receive(publish)
 		require.ErrorIs(t, err, packet.ErrProtocol)
 	}
 }
@@ -353,15 +353,15 @@ func TestReceiveAlias(t *testing.T) {
 	assert.Equal(t, "c", topic("c", 3))
 	assert.Equal(t, "c", topic("", 3))
 
-	_, err := rig.Receive(aliased("", 2))
+	_, err := rig.state.receive(aliased("", 2))
 	require.ErrorIs(t, err, packet.ErrProtocol)
 
-	_, err = rig.Receive(aliased("a", 4))
+	_, err = rig.state.receive(aliased("a", 4))
 	require.ErrorIs(t, err, packet.ErrTopicAlias)
 
 	rig.reconnect()
 
-	_, err = rig.Receive(aliased("", 3))
+	_, err = rig.state.receive(aliased("", 3))
 	require.ErrorIs(t, err, packet.ErrProtocol)
 }
 
@@ -375,7 +375,7 @@ func TestReceiveOnceBefore311(t *testing.T) {
 	rig.receive(message("a", packet.ExactlyOnce, 1))
 
 	refused := rig.receive(message("b", packet.ExactlyOnce, 2))
-	require.NoError(t, rig.Acknowledge(refused, packet.NotAuthorized, "no"))
+	require.NoError(t, rig.state.acknowledge(refused, packet.NotAuthorized, "no"))
 
 	rig.terms.Version = packet.V311
 	rig.reconnect()
@@ -424,10 +424,10 @@ func TestAcknowledgeWithoutConnection(t *testing.T) {
 	refused := rig.receive(message("b", packet.ExactlyOnce, 2))
 	once := rig.receive(message("c", packet.AtLeastOnce, 3))
 	rig.next()
-	rig.End(errStub)
+	rig.end(errStub)
 
 	rig.acknowledge(accepted, once)
-	require.NoError(t, rig.Acknowledge(refused, packet.NotAuthorized, ""))
+	require.NoError(t, rig.state.acknowledge(refused, packet.NotAuthorized, ""))
 	rig.next()
 	assert.Equal(t, []string{"client", "delivery/1"}, keys(rig.records))
 

@@ -59,7 +59,7 @@ func (c *Client) Subscribe(ctx context.Context, subscriptions ...Subscription) (
 		}
 	}
 
-	return c.request(ctx, func() []*session.Request { return c.session.subscribe(packets) })
+	return c.request(ctx, func() []*session.Request { return c.session.Subscribe(packets) })
 }
 
 // Unsubscribe asks the broker to end subscriptions. Messages that are on their way can still arrive.
@@ -82,7 +82,7 @@ func (c *Client) Unsubscribe(ctx context.Context, filters ...string) ([]Result, 
 		return nil, err
 	}
 
-	return c.request(ctx, func() []*session.Request { return c.session.unsubscribe(unsubscribe) })
+	return c.request(ctx, func() []*session.Request { return c.session.Unsubscribe(unsubscribe) })
 }
 
 // request makes requests to the broker and waits for the answers.
@@ -105,12 +105,12 @@ func (c *Client) request(ctx context.Context, add func() []*session.Request) ([]
 		select {
 		case <-request.Done():
 		case <-ctx.Done():
-			known := c.session.abandonRequests(requests)
+			known := c.session.AbandonRequests(requests)
 
 			results, err := newResults(known)
 			if len(known) < len(requests) {
 				results = nil
-				err = errors.Join(fmt.Errorf("waiting for the answer of the broker: %w", c.session.lapse(ctx)), err)
+				err = errors.Join(fmt.Errorf("waiting for the answer of the broker: %w", c.session.Lapse(ctx)), err)
 			}
 
 			return results, err

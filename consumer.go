@@ -28,7 +28,7 @@ type consumer struct {
 	// config is the configuration of the client.
 	config *Config
 	// session holds the messages until they are acknowledged.
-	session *sharedSession
+	session *session.Session
 	// queue holds the messages that wait for the handler.
 	queue *order.Sequence[*Delivery]
 	// report takes an error that no call returns.
@@ -44,12 +44,14 @@ type consumer struct {
 // reportInterval is the time in which one dropped message at most is reported.
 const reportInterval = time.Minute
 
-// The reasons why nobody handles a message, besides a full queue.
+// The reasons why nobody handles a message.
 var (
 	// errNoHandler reports a client that only publishes.
 	errNoHandler = errors.New("no Handler")
 	// errNoRoute reports a [Router] without a function for the topic.
 	errNoRoute = errors.New("no topic filter of the router matches")
+	// errQueueFull reports a handler that does not keep up.
+	errQueueFull = errors.New("queue is full")
 )
 
 // newConsumer returns a consumer without messages.
@@ -64,7 +66,7 @@ var (
 // Returns:
 //   - *consumer: the consumer.
 func newConsumer(
-	life, stopped context.Context, config *Config, shared *sharedSession, report func(failure error),
+	life, stopped context.Context, config *Config, shared *session.Session, report func(failure error),
 ) *consumer {
 	consumer := &consumer{
 		life: life, stopped: stopped, config: config, session: shared, queue: nil, report: report,
@@ -141,9 +143,9 @@ func (c *consumer) handle(delivery *Delivery) {
 // Returns:
 //   - error: the reason why the connection has to end, or nil.
 func (c *consumer) receive(publish *packet.Publish) error {
-	received, err := c.session.receive(publish)
+	received, err := c.session.Receive(publish)
 	if err != nil || received == nil {
-		return err
+		return err //nolint:wrapcheck // The error names the packet.
 	}
 
 	delivery := newDelivery(c, publish, received)
@@ -153,7 +155,7 @@ func (c *consumer) receive(publish *packet.Publish) error {
 	case c.config.Handler == nil:
 		c.drop(delivery, errNoHandler)
 	case publish.QoS == AtMostOnce && waiting > 0 && waiting+int64(delivery.size) > int64(c.config.MaximumQueueSize):
-		c.drop(delivery, session.ErrFull)
+		c.drop(delivery, errQueueFull)
 	default:
 		c.size.Add(int64(delivery.size))
 		c.queue.Add(delivery)

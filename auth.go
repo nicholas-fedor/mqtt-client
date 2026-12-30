@@ -343,7 +343,7 @@ func (t *transport) send(next packet.Packet) error {
 	}
 
 	t.outgoing = outgoing
-	notify(t.session.wake)
+	t.session.Wake()
 
 	return nil
 }

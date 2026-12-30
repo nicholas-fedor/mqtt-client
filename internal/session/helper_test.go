@@ -19,14 +19,19 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// rig is a session with the caller that it needs.
+// memory is a store in memory. Its errors are those that the test wants.
+type memory struct {
+	records           map[string][]byte
+	loading, applying error
+}
+
+// rig is the state of a session with what it needs around it.
 type rig struct {
-	*Session
+	*state
+	memory
 
 	// t is the test.
 	t *testing.T
-	// records holds what the session has stored.
-	records map[string][]byte
 	// now is the time.
 	now time.Time
 	// reports holds the errors that no call waits for.
@@ -45,7 +50,31 @@ var (
 	errRefused = errors.New("refused")
 )
 
-// newRig returns a session that is stored and not connected. Its connections allow everything.
+// Apply changes the records.
+func (m *memory) Apply(save map[string][]byte, remove []string) error {
+	if m.applying != nil {
+		return m.applying
+	}
+
+	maps.Copy(m.records, save)
+
+	for _, key := range remove {
+		delete(m.records, key)
+	}
+
+	return nil
+}
+
+// Load returns the records.
+func (m *memory) Load() (map[string][]byte, error) {
+	if m.loading != nil {
+		return nil, m.loading
+	}
+
+	return maps.Clone(m.records), nil
+}
+
+// newRig returns the state of a session that is stored and not connected. Its connections allow everything.
 func newRig(t *testing.T) *rig {
 	t.Helper()
 
@@ -55,12 +84,12 @@ func newRig(t *testing.T) *rig {
 	}
 	rig := &rig{t: t, records: map[string][]byte{}, now: time.Unix(1000, 0), terms: terms}
 
-	rig.Session = New(rig.hooks(), queueLimit, true)
+	rig.state = newState(rig.hooks(), queueLimit, true)
 
 	return rig
 }
 
-// connected returns a session with a connection. The function changes the terms.
+// connected returns the state of a session with a connection. The function changes the terms.
 func connected(t *testing.T, change func(terms *Terms)) *rig {
 	t.Helper()
 
@@ -84,17 +113,17 @@ func (r *rig) hooks() Hooks {
 // begin starts a connection.
 func (r *rig) begin() {
 	r.t.Helper()
-	r.Begin(r.terms)
+	r.state.begin(r.terms)
 }
 
 // reconnect ends the connection and starts another one.
 func (r *rig) reconnect() {
 	r.t.Helper()
-	r.End(errStub)
+	r.end(errStub)
 	r.begin()
 }
 
-// restart returns a new session with what this one has stored.
+// restart returns the state of a new session with what this one has stored.
 func (r *rig) restart() *rig {
 	r.t.Helper()
 
@@ -102,7 +131,10 @@ func (r *rig) restart() *rig {
 	next.records = r.records
 	next.now = r.now
 	next.terms = r.terms
-	require.NoError(r.t, next.Load(maps.Clone(r.records)))
+
+	records, err := r.Load()
+	require.NoError(r.t, err)
+	require.NoError(r.t, next.load(records))
 
 	return next
 }
@@ -111,17 +143,11 @@ func (r *rig) restart() *rig {
 func (r *rig) next() []packet.Packet {
 	r.t.Helper()
 
-	sent, changes, err := r.Next(nil, r.now)
+	sent, changes, err := r.state.next(nil, r.now)
 	require.NoError(r.t, err)
 
-	save, remove := changes.Split()
-	maps.Copy(r.records, save)
-
-	for _, key := range remove {
-		delete(r.records, key)
-	}
-
-	r.Wrote()
+	require.NoError(r.t, r.Apply(changes.split()))
+	r.wrote()
 
 	return r.read(sent)
 }
@@ -148,9 +174,9 @@ func (r *rig) read(sent []byte) []packet.Packet {
 // expect fails the test when the session does not send exactly these packets next.
 func (r *rig) expect(packets ...packet.Packet) {
 	r.t.Helper()
-	assert.Equal(r.t, len(packets) > 0, r.Ready() && len(packets) > 0, "Ready")
+	assert.Equal(r.t, len(packets) > 0, r.ready() && len(packets) > 0, "ready")
 	assert.Equal(r.t, packets, r.next())
-	assert.False(r.t, r.Ready(), "Ready after a batch")
+	assert.False(r.t, r.ready(), "ready after a batch")
 }
 
 // handle passes packets of the broker to the session.
@@ -158,7 +184,7 @@ func (r *rig) handle(received ...packet.Packet) {
 	r.t.Helper()
 
 	for _, next := range received {
-		require.NoError(r.t, r.Handle(next))
+		require.NoError(r.t, r.state.handle(next))
 	}
 }
 
@@ -173,10 +199,20 @@ func (r *rig) publish(topic string, qos packet.QoS) *Message {
 func (r *rig) queue(publish *packet.Publish) *Message {
 	r.t.Helper()
 
-	queued, err := r.Publish(publish, r.now)
+	queued, err := r.state.publish(publish, r.now)
 	require.NoError(r.t, err)
 
 	return queued
+}
+
+// subscribe asks for subscriptions.
+func (r *rig) subscribe(subscribe *packet.Subscribe) *Request {
+	return r.request(subscribe, nil)
+}
+
+// unsubscribe asks to end subscriptions.
+func (r *rig) unsubscribe(unsubscribe *packet.Unsubscribe) *Request {
+	return r.request(nil, unsubscribe)
 }
 
 // message returns a PUBLISH packet with its topic as the payload.
@@ -236,4 +272,13 @@ func assertFailed(t *testing.T, message *Message, reasons ...error) {
 	for _, reason := range reasons {
 		require.ErrorIs(t, message.Outcome().Err, reason)
 	}
+}
+
+// start makes a call in a goroutine and returns its result later.
+func start(call func() error) <-chan error {
+	result := make(chan error, 1)
+
+	go func() { result <- call() }()
+
+	return result
 }

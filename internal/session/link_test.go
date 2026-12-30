@@ -20,7 +20,7 @@ func TestLinkBacklog(t *testing.T) {
 
 	var err error
 	for err == nil {
-		err = rig.Handle(&packet.PubRel{PacketID: 1})
+		err = rig.state.handle(&packet.PubRel{PacketID: 1})
 	}
 
 	require.ErrorIs(t, err, errBacklog)
@@ -41,35 +41,35 @@ func TestLinkTooSmall(t *testing.T) {
 
 	rig.terms.MaximumPacketSize = 3
 	rig.reconnect()
-	assert.True(t, rig.Ready())
+	assert.True(t, rig.ready())
 
-	sent, changes, err := rig.Next(nil, rig.now)
+	sent, changes, err := rig.state.next(nil, rig.now)
 	require.ErrorIs(t, err, packet.ErrTooLarge)
 	assert.Empty(t, sent)
 	assert.Empty(t, changes)
 
-	require.ErrorIs(t, rig.Handle(&packet.PubRel{PacketID: 9}), packet.ErrTooLarge)
+	require.ErrorIs(t, rig.state.handle(&packet.PubRel{PacketID: 9}), packet.ErrTooLarge)
 
-	_, err = rig.Receive(repeated("b", packet.AtLeastOnce, 3))
+	_, err = rig.state.receive(repeated("b", packet.AtLeastOnce, 3))
 	require.ErrorIs(t, err, packet.ErrTooLarge)
-	require.NoError(t, rig.Acknowledge(working, packet.Success, ""), "the application has done nothing wrong")
+	require.NoError(t, rig.state.acknowledge(working, packet.Success, ""), "the application has done nothing wrong")
 
 	rig.terms.MaximumPacketSize = 0
 	rig.reconnect()
 	assert.Len(t, rig.next(), 1)
 }
 
-// TestLinkNotStored proves that a session whose caller stores nothing has no changes.
+// TestLinkNotStored proves that a session without a store has no changes.
 func TestLinkNotStored(t *testing.T) {
 	t.Parallel()
 
 	rig := newRig(t)
-	rig.Session = New(rig.hooks(), queueLimit, false)
+	rig.state = newState(rig.hooks(), queueLimit, false)
 	rig.begin()
 
 	rig.publish("a", packet.AtLeastOnce)
 
-	_, changes, err := rig.Next(nil, rig.now)
+	_, changes, err := rig.state.next(nil, rig.now)
 	require.NoError(t, err)
 	assert.Empty(t, changes)
 }
@@ -83,7 +83,7 @@ func TestLinkFailedBeforeAMessage(t *testing.T) {
 	rig.next()
 	rig.link.failure = errBacklog
 
-	_, err := rig.Receive(message("a", packet.AtLeastOnce, 1))
+	_, err := rig.state.receive(message("a", packet.AtLeastOnce, 1))
 	require.ErrorIs(t, err, errBacklog)
 
 	rig.reconnect()
