@@ -28,7 +28,8 @@ type inbox struct {
 // acknowledge notes that the application is done with a message, and answers what can be answered.
 //
 // Parameters:
-//   - delivery: the message. One that is acknowledged already, or whose session is gone, changes nothing.
+//   - delivery: the message. One at QoS 0, one that is acknowledged already, or one whose session is gone
+//     changes nothing.
 //   - code: the reason code for the broker.
 //   - reason: the reason string for the broker, or empty.
 //

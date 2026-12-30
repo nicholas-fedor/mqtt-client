@@ -29,15 +29,13 @@ type HandlerFunc func(ctx context.Context, delivery *Delivery)
 type Delivery struct { // betteralign:ignore // The embedded message comes first.
 	Message
 
-	// consumer is the one that the message comes from, or nil.
-	consumer *consumer
-	// received is the exchange of the message. It is nil when there is nothing to acknowledge.
+	// client is the one that got the message. It is nil for a message that the application made.
+	client *Client
+	// received is the exchange of the message.
 	received *session.Delivery
 	// SubscriptionIdentifiers holds the [Subscription.Identifier] of each subscription that the message
 	// matches, as far as they have one. Only 5.0 has them.
 	SubscriptionIdentifiers []uint32
-	// size is the memory that the message takes in the queue.
-	size int
 	// takers is how many functions the message goes to. A [Router] counts until it passes the message on.
 	takers int32
 	// Duplicate reports that the broker may have sent the message before.
@@ -47,27 +45,43 @@ type Delivery struct { // betteralign:ignore // The embedded message comes first
 // newDelivery returns the message of a PUBLISH packet.
 //
 // Parameters:
-//   - consumer: the one that got the message.
+//   - client: the one that got the message.
 //   - publish: the packet.
 //   - received: the exchange of the message.
 //
 // Returns:
 //   - *Delivery: the message. It shares memory with the packet.
-func newDelivery(consumer *consumer, publish *packet.Publish, received *session.Delivery) *Delivery {
+func newDelivery(client *Client, publish *packet.Publish, received *session.Delivery) *Delivery {
 	properties := cmp.Or(publish.Properties, new(packet.Properties))
-
-	if publish.QoS == AtMostOnce {
-		received = nil
-	}
 
 	return &Delivery{
 		Topic: publish.Topic, ContentType: properties.ContentType, ResponseTopic: properties.ResponseTopic,
 		Payload: publish.Payload, CorrelationData: properties.CorrelationData,
 		UserProperties: properties.UserProperties, Expiry: expiry(properties.MessageExpiryInterval),
 		QoS: publish.QoS, Retain: publish.Retain, UTF8: properties.PayloadFormat == packet.FormatUTF8,
-		consumer: consumer, received: received, SubscriptionIdentifiers: properties.SubscriptionIdentifiers,
-		size: session.Size(publish), takers: 1, Duplicate: publish.Duplicate,
+		client: client, received: received, SubscriptionIdentifiers: properties.SubscriptionIdentifiers,
+		takers: 1, Duplicate: publish.Duplicate,
 	}
+}
+
+// Dropped returns how many received messages nobody handled since the client was made.
+//
+// Returns:
+//   - uint64: the number of messages.
+func (c *Client) Dropped() uint64 {
+	return c.inbox.Dropped()
+}
+
+// deliver passes a message to the handler.
+//
+// The context ends only when the client has stopped, so a handler can disconnect with it. One that gives up at its
+// end is too late to acknowledge the message.
+//
+// Parameters:
+//   - publish: the message.
+//   - received: the exchange of the message.
+func (c *Client) deliver(publish *packet.Publish, received *session.Delivery) {
+	c.config.Handler.Receive(c.stopped, newDelivery(c, publish, received))
 }
 
 // Receive calls the function.
@@ -100,11 +114,11 @@ func (d *Delivery) Ack() {
 //   - error: the reason why the broker cannot be told, or nil. The message is then not acknowledged. 3.1.1
 //     has no rejections, so it is an [ErrUnsupported] there.
 func (d *Delivery) Reject(code ReasonCode, reason string) error {
-	if d.received == nil {
+	if d.client == nil {
 		return nil
 	}
 
-	return d.consumer.session.Acknowledge(d.received, code, reason) //nolint:wrapcheck // The error names the packet.
+	return d.client.session.Acknowledge(d.received, code, reason) //nolint:wrapcheck // The error names the packet.
 }
 
 // expiry returns the [Message.Expiry] of a received message.

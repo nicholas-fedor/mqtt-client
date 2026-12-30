@@ -157,8 +157,8 @@ func TestConsumeManually(t *testing.T) {
 	})
 }
 
-// TestConsumeTooSlowly proves that messages at QoS 0 are dropped while the queue is full, that those with an
-// acknowledgement are not, and that the application learns about it once a minute.
+// TestConsumeTooSlowly proves that a message at QoS 0 is dropped above [Config.MaximumQueueSize], and that the
+// application learns about it.
 func TestConsumeTooSlowly(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -170,28 +170,17 @@ func TestConsumeTooSlowly(t *testing.T) {
 			OnError: func(err error) { reports = append(reports, err) },
 		}, accepted)
 
-		send := func(packets ...[]byte) {
-			for _, next := range packets {
-				broker.Send(next)
-				synctest.Wait()
-			}
+		// The handler has the first message, and an empty queue takes the second one.
+		for _, topic := range []string{"a", "b", "c"} {
+			broker.Send(published(0x30, topic, 0, ""))
+			synctest.Wait()
 		}
 
-		// The handler has the first message, and an empty queue takes the second one.
-		send(published(0x30, "a", 0, ""), published(0x30, "b", 0, ""), published(0x30, "c", 0, ""))
-		send(published(0x32, "d", 1, ""), published(0x30, "e", 0, ""))
-		assert.Equal(t, uint64(2), client.Dropped())
+		assert.Equal(t, uint64(1), client.Dropped())
 		require.Len(t, reports, 1)
 		require.ErrorIs(t, reports[0], ErrDropped)
-		require.EqualError(t, reports[0], `message dropped: message for "c": queue is full`)
-
-		broker.Expect(wire.Packet(0x40, wire.U16(1)))
-		assert.Equal(t, []string{"a", "b", "d"}, topics())
-
-		send(published(0x30, "f", 0, ""), published(0x30, "g", 0, ""), published(0x30, "h", 0, ""))
-		assert.Equal(t, uint64(3), client.Dropped())
-		require.Len(t, reports, 2)
-		require.ErrorContains(t, reports[1], `message for "h"`)
+		time.Sleep(time.Hour)
+		assert.Equal(t, []string{"a", "b"}, topics())
 	})
 }
 

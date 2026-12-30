@@ -92,7 +92,8 @@ func (s *Session) AbandonRequests(requests []*Request) []*Request {
 	return known
 }
 
-// Acknowledge notes that the application is done with a message of the broker.
+// Acknowledge notes that the application is done with a message of the broker. One at QoS 0 has no answer, so
+// nothing happens.
 //
 // Parameters:
 //   - received: the exchange of the message.

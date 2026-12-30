@@ -27,6 +27,9 @@ type Subscription struct {
 // anyID is a packet identifier that makes a packet valid until the session chooses one.
 const anyID = 1
 
+// errNoHandler reports a subscription whose messages would go nowhere.
+var errNoHandler = errors.New("no Handler")
+
 // Subscribe asks the broker for the messages that match topic filters. They go to [Config.Handler].
 //
 // Without a connection the request waits for one. The client asks again when the broker has lost the
