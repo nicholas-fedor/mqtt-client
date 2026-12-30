@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Move the shared session to internal/session by @nicholas-fedor in [#56](https://github.com/nicholas-fedor/mqtt-client/pull/56)
 - Move turn and sequence to internal/order by @nicholas-fedor in [#52](https://github.com/nicholas-fedor/mqtt-client/pull/52)
 
 ### Chores
