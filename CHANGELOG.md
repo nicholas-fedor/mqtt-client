@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **filestore:** Move the file format to an internal package by @nicholas-fedor in [#68](https://github.com/nicholas-fedor/mqtt-client/pull/68)
 - Move the life of the client to internal/supervisor by @nicholas-fedor in [#66](https://github.com/nicholas-fedor/mqtt-client/pull/66)
 - Move the opening of connections to internal/supervisor by @nicholas-fedor in [#64](https://github.com/nicholas-fedor/mqtt-client/pull/64)
 - Move the queue of received messages to internal/inbox by @nicholas-fedor in [#62](https://github.com/nicholas-fedor/mqtt-client/pull/62)
