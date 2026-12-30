@@ -7,20 +7,31 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/wire"
+	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
 // stubAuthenticator answers each challenge with the challenge in brackets. It notes its calls.
 type stubAuthenticator struct {
 	err   map[string]error
 	calls []string
+}
+
+// fragileConn is a connection whose other side can stop reading.
+type fragileConn struct {
+	net.Conn
+
+	deaf atomic.Bool
 }
 
 // errStub is the error of a function that the test supplies.
@@ -74,6 +85,21 @@ func (s *stubAuthenticator) note(name string, data []byte) error {
 	s.calls = append(s.calls, name+" "+string(data))
 
 	return s.err[name]
+}
+
+// Write fails once the other side is deaf. The client can still read what that side sends.
+func (f *fragileConn) Write(data []byte) (int, error) {
+	if f.deaf.Load() {
+		return 0, errStub
+	}
+
+	return f.Conn.Write(data)
+}
+
+// deafen makes every later write fail.
+func (f *fragileConn) deafen() {
+	synctest.Wait()
+	f.deaf.Store(true)
 }
 
 // Apply changes the records.
@@ -218,6 +244,39 @@ func opened(t *testing.T, config Config, answer []byte) (*Client, *wire.Broker) 
 	client, network, result := connecting(t, config)
 
 	return client, accept(t, network, result, answer)
+}
+
+// fragile returns a client, the broker that has accepted it with the CONNACK packet, and the connection between them.
+func fragile(t *testing.T, config Config, answer []byte) (*Client, *wire.Broker, *fragileConn) {
+	t.Helper()
+
+	network, conn := wire.NewNetwork(t), new(fragileConn)
+
+	config.Dial = func(ctx context.Context, protocol, address string) (net.Conn, error) {
+		dialed, err := network.Dial(ctx, protocol, address)
+		if err != nil {
+			return nil, err
+		}
+
+		conn.Conn = dialed
+
+		return conn, nil
+	}
+
+	client := clientFor(t, network, config)
+	result := start(func() error { return client.Connect(t.Context()) })
+
+	return client, accept(t, network, result, answer), conn
+}
+
+// breakWrite makes a connected client write a packet, which fails.
+func breakWrite(t *testing.T, client *Client, conn *fragileConn) {
+	t.Helper()
+
+	conn.deafen()
+	// The session answers a PUBREC packet for a message that it does not know.
+	require.NoError(t, client.session.Handle(&packet.PubRec{PacketID: 9}))
+	synctest.Wait()
 }
 
 // accept returns the broker that accepts the client with the CONNACK packet. The result is that of the call

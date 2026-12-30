@@ -150,7 +150,7 @@ A broker can accept the client at the moment when the client gives up. It would 
 
 ### Reading and Writing
 
-Each connection has a goroutine that reads and one that writes. The one that reads waits for nothing but the connection. If it waited for the writer, a broker that stops reading until its own packets are read would bring both sides to a halt.
+The [link](../internal/link) package runs each connection with a goroutine that reads and one that writes. The one that reads waits for nothing but the connection. If it waited for the writer, a broker that stops reading until its own packets are read would bring both sides to a halt.
 
 Packets for the broker go through a buffer. The writer takes all of it in one write, so small packets share a system call. A write always holds whole packets. That lets a transport with message boundaries carry them.
 

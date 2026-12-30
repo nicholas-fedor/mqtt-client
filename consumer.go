@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
+	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
@@ -115,7 +116,7 @@ func (c *consumer) handle(delivery *Delivery) {
 	reason := context.Cause(c.life)
 
 	switch {
-	case isPlainClose(reason):
+	case link.IsPlainClose(reason):
 		// The application does not want another message.
 		return
 	case reason != nil:

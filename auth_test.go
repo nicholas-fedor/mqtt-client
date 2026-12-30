@@ -244,7 +244,7 @@ func TestReauthenticateWriteFails(t *testing.T) {
 		limit time.Duration
 	}{
 		"waits": {takenOver, time.Minute},
-		"ends":  {"connection lost: stub", drainTime / 4},
+		"ends":  {"connection lost: stub", time.Second / 4},
 	}
 
 	for name, test := range tests {
@@ -252,8 +252,8 @@ func TestReauthenticateWriteFails(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				authenticator := new(stubAuthenticator)
-				client, broker := opened(t, Config{Authenticator: authenticator}, authenticated())
-				deafen(t, client)
+				client, broker, conn := fragile(t, Config{Authenticator: authenticator}, authenticated())
+				conn.deafen()
 
 				authenticator.calls = nil
 
@@ -262,7 +262,7 @@ func TestReauthenticateWriteFails(t *testing.T) {
 
 				result := start(func() error { return client.Reauthenticate(ctx) })
 
-				time.Sleep(drainTime / 2)
+				time.Sleep(time.Second / 2)
 				broker.Send(auth(0x18, "one"), disconnect(0x8E))
 				require.EqualError(t, <-result, test.text)
 				<-client.Done()
@@ -279,10 +279,10 @@ func TestReauthenticateWaitsForAFailedWrite(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		authenticator := new(stubAuthenticator)
-		client, broker := opened(t, Config{Authenticator: authenticator}, authenticated())
+		client, broker, conn := fragile(t, Config{Authenticator: authenticator}, authenticated())
 		authenticator.calls = nil
 
-		ctx, cancel := context.WithTimeout(t.Context(), drainTime/2)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second/2)
 		defer cancel()
 
 		first := start(func() error { return client.Reauthenticate(ctx) })
@@ -290,7 +290,7 @@ func TestReauthenticateWaitsForAFailedWrite(t *testing.T) {
 
 		second := start(func() error { return client.Reauthenticate(t.Context()) })
 
-		breakWrite(t, client)
+		breakWrite(t, client, conn)
 		require.EqualError(t, <-first, "connection lost: stub")
 		require.EqualError(t, <-second, "connection lost: stub")
 		assert.Equal(t, []string{"start "}, authenticator.calls)

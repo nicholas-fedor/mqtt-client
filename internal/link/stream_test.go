@@ -1,7 +1,7 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
-package mqtt
+package link
 
 import (
 	"crypto/tls"
@@ -40,7 +40,7 @@ func TestStreamArrival(t *testing.T) {
 		conn, err := network.Dial(t.Context(), "", "")
 		require.NoError(t, err)
 
-		stream := newStream(conn, V5, 0)
+		stream := newStream(conn, packet.V5, 0)
 		assert.Zero(t, stream.lastArrival())
 
 		received, err := stream.next()
@@ -78,7 +78,7 @@ func TestStreamQuotesTheConnection(t *testing.T) {
 			go act(broker)
 
 			conn := tls.Client(client, &tls.Config{ServerName: "example.com", RootCAs: x509.NewCertPool()})
-			err := test.use(newStream(conn, V5, 0))
+			err := test.use(newStream(conn, packet.V5, 0))
 
 			require.ErrorContains(t, err, `certificate is valid for other\nlevel=INFO\x1b[2J, not example.com`)
 
@@ -97,16 +97,16 @@ func TestStreamLastWords(t *testing.T) {
 		reason  error
 		name    string
 		want    []byte
-		version Version
+		version packet.Version
 	}{
-		{unexpectedf("packet"), "protocol error", disconnect(0x82), V5},
-		{fmt.Errorf("lost: %w", packet.ErrTopicAlias), "topic alias", disconnect(0x94), V5},
-		{new(exchanger).failure(errStub), "authentication", disconnect(0x80), V5},
-		{new(exchanger).failure(packet.ErrTooLarge), "authentication with another code", disconnect(0x80), V5},
-		{unexpectedf("packet"), "3.1.1", nil, V311},
-		{errHungUp, "lost connection", nil, V5},
-		{newReasonError(packet.TypeDisconnect, packet.NotAuthorized, "", nil), "refusal", nil, V5},
-		{nil, "none", nil, V5},
+		{unexpectedf("packet"), "protocol error", disconnect(0x82), packet.V5},
+		{fmt.Errorf("lost: %w", packet.ErrTopicAlias), "topic alias", disconnect(0x94), packet.V5},
+		{new(Exchanger).failure(errStub), "authentication", disconnect(0x80), packet.V5},
+		{new(Exchanger).failure(packet.ErrTooLarge), "authentication with another code", disconnect(0x80), packet.V5},
+		{unexpectedf("packet"), "3.1.1", nil, packet.V311},
+		{errHungUp, "lost connection", nil, packet.V5},
+		{refuse(packet.TypeDisconnect, packet.NotAuthorized, "", nil), "refusal", nil, packet.V5},
+		{nil, "none", nil, packet.V5},
 	}
 
 	for _, test := range tests {

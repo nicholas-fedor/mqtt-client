@@ -125,7 +125,9 @@ func TestClientDisconnectWithWillDuringAWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client, _ := opened(t, Config{Version: V311}, accepted311)
 
-		require.NoError(t, client.line.transport.send(new(packet.PingReq)))
+		// The broker reads nothing, so the write does not end.
+		_, err := client.PublishAsync(t.Context(), Message{Topic: "t"})
+		require.NoError(t, err)
 		synctest.Wait()
 		require.NoError(t, client.DisconnectWithWill(t.Context()))
 	})

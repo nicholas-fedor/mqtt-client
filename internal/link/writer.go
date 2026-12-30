@@ -1,7 +1,7 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
-package mqtt
+package link
 
 import "context"
 
@@ -17,12 +17,12 @@ const spareSize = 256 << 10
 // Returns:
 //   - []byte: the bytes of whole packets, or none.
 //   - bool: true when nothing follows them.
-func (t *transport) collect(batch []byte) ([]byte, bool) {
+func (t *Transport) collect(batch []byte) ([]byte, bool) {
 	reason := context.Cause(t.life)
 
 	// After the application has asked for the end, the session has only acknowledgements left. After a failure
 	// the broker gets none of what it has.
-	if reason == nil || isPlainClose(reason) {
+	if reason == nil || IsPlainClose(reason) {
 		extended, err := t.session.Next(batch)
 		if err != nil && reason == nil {
 			// The next batch tells the broker why.
@@ -54,7 +54,7 @@ func (t *transport) collect(batch []byte) ([]byte, bool) {
 }
 
 // write writes the packets of the client until the end of the connection.
-func (t *transport) write() {
+func (t *Transport) write() {
 	var (
 		batch []byte
 		last  bool
@@ -74,7 +74,7 @@ func (t *transport) write() {
 		if err != nil {
 			// The reader still gets to a reason that the broker sent. After the end there is none to wait for.
 			if t.life.Err() != nil {
-				t.close()
+				t.Close()
 			}
 
 			return
@@ -91,7 +91,7 @@ func (t *transport) write() {
 //
 // Parameters:
 //   - failure: the error of the write, or nil.
-func (t *transport) wrote(failure error) {
+func (t *Transport) wrote(failure error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -101,7 +101,7 @@ func (t *transport) wrote(failure error) {
 		t.failure = failure
 		t.shut(lost(failure))
 		// The end can be decided already, for a reason that the failed write must not replace.
-		t.session.Fail(t.reason())
+		t.session.Fail(t.Reason())
 		t.closeAfter(drainTime)
 	}
 }

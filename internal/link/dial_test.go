@@ -1,7 +1,7 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
-package mqtt
+package link
 
 import (
 	"context"
@@ -56,7 +56,7 @@ func TestDialWithTLS(t *testing.T) {
 
 	open, authorities := serveTLS(t)
 
-	conn, err := dial(
+	conn, err := Dial(
 		t.Context(), "example.com:8883", open, &tls.Config{ServerName: "example.com", RootCAs: authorities},
 	)
 	require.NoError(t, err)
@@ -77,13 +77,13 @@ func TestDialRefusesTheCertificate(t *testing.T) {
 
 	open, _ := serveTLS(t)
 
-	_, err := dial(
+	_, err := Dial(
 		t.Context(), "example.com:8883", open, &tls.Config{ServerName: "example.com", RootCAs: x509.NewCertPool()},
 	)
 
 	_, ok := errors.AsType[*tls.CertificateVerificationError](err)
 	assert.True(t, ok, "error: %v", err)
-	assert.False(t, isPassing(err))
+	assert.False(t, canPass(err))
 }
 
 // TestDialQuotesTheCertificate proves that the names in a certificate add no line to the text of the error, and that the
@@ -98,7 +98,7 @@ func TestDialQuotesTheCertificate(t *testing.T) {
 
 	_, ok := errors.AsType[x509.HostnameError](err)
 	assert.True(t, ok)
-	assert.False(t, isPassing(err))
+	assert.False(t, canPass(err))
 }
 
 // badCertificate returns the end of the broker of a TLS handshake. The name in its certificate has a line break and
@@ -135,10 +135,17 @@ func handshakeTLS(t *testing.T, config *tls.Config, act func(broker net.Conn)) e
 		return client, nil
 	}
 
-	_, err := dial(t.Context(), "", open, config)
+	_, err := Dial(t.Context(), "", open, config)
 	require.Error(t, err)
 
 	return err
+}
+
+// canPass reports whether another attempt can succeed.
+func canPass(err error) bool {
+	failure, ok := errors.AsType[*NetworkError](err)
+
+	return ok && !failure.IsFinal()
 }
 
 // TestDialTLSFailures proves that only a TLS handshake that the network cuts short can succeed later, and that the error
@@ -208,10 +215,10 @@ func TestDialTLSFailures(t *testing.T) {
 			t.Parallel()
 
 			err := handshakeTLS(t, test.config, test.act)
-			assert.Equal(t, test.passing, isPassing(err), "error: %v", err)
+			assert.Equal(t, test.passing, canPass(err), "error: %v", err)
 
-			ended, _ := errors.AsType[*networkError](err)
-			assert.Equal(t, test.unanswered, ended != nil && ended.endedUnanswered, "error: %v", err)
+			ended, _ := errors.AsType[*NetworkError](err)
+			assert.Equal(t, test.unanswered, ended != nil && ended.EndedUnanswered, "error: %v", err)
 		})
 	}
 }

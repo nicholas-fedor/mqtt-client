@@ -10,24 +10,9 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
-
-// permanentError is an error of a dial function that says whether another attempt can succeed.
-type permanentError interface {
-	error
-	// Permanent reports whether every further attempt fails in the same way.
-	Permanent() bool
-}
-
-// networkError is an error of the network or of the dial function, or a broker that does not answer. As a rule, the
-// next attempt to connect can succeed without a change by anyone.
-type networkError struct {
-	// err is the error.
-	err error
-	// endedUnanswered reports that the connection broke off before the broker sent a byte.
-	endedUnanswered bool
-}
 
 const (
 	// firstDelay is the longest wait after the first failure. It doubles with each further one.
@@ -74,9 +59,9 @@ func backoff(failures int, _ error) (time.Duration, bool) {
 func isPassing(failure error) bool {
 	refusal, refused := errors.AsType[*ReasonError](failure)
 	if !refused {
-		_, network := errors.AsType[*networkError](failure)
+		network, ok := errors.AsType[*link.NetworkError](failure)
 
-		return network && !isFinal(failure)
+		return ok && !network.IsFinal()
 	}
 
 	switch refusal.Code {
@@ -85,22 +70,6 @@ func isPassing(failure error) bool {
 	default:
 		return false
 	}
-}
-
-// isFinal reports whether another attempt to open the network connection is of no use.
-//
-// Parameters:
-//   - failure: the error.
-//
-// Returns:
-//   - bool: what the error of the dial function says. When it says nothing, true if TLS failed because the broker and
-//     the client do not fit.
-func isFinal(failure error) bool {
-	if permanent, ok := errors.AsType[permanentError](failure); ok {
-		return permanent.Permanent()
-	}
-
-	return isMismatch(failure)
 }
 
 // isTakeover reports whether another client with the same client identifier has taken the place of this one.
@@ -114,22 +83,6 @@ func isTakeover(reason error) bool {
 	refusal, ok := errors.AsType[*ReasonError](reason)
 
 	return ok && refusal.Packet == packet.TypeDisconnect && refusal.Code == packet.SessionTakenOver
-}
-
-// Error describes the error.
-//
-// Returns:
-//   - string: the text of the error that it holds.
-func (n *networkError) Error() string {
-	return n.err.Error()
-}
-
-// Unwrap returns the error that it holds.
-//
-// Returns:
-//   - error: the error.
-func (n *networkError) Unwrap() error {
-	return n.err
 }
 
 // pause waits before the next attempt to connect. It stores what the application acknowledges in the meantime.
@@ -255,7 +208,7 @@ func (c *Client) run(line *line) {
 
 	for line != nil {
 		begin := time.Now()
-		reason := line.transport.run()
+		reason := line.transport.Run()
 
 		c.lose(reason)
 

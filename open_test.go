@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"io"
 	"net"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"testing/synctest"
@@ -157,7 +158,7 @@ func TestConnectTimeout(t *testing.T) {
 
 				err := <-result
 				require.ErrorIs(t, err, test.want)
-				require.ErrorIs(t, err, errNoAnswer)
+				require.ErrorContains(t, err, "broker did not answer the CONNECT packet")
 				assert.Equal(t, min(client.config.ConnectTimeout, test.context), time.Since(begin))
 			})
 		})
@@ -291,7 +292,7 @@ func TestConnectWaitsForTheAuthenticator(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		client := clientFor(t, wire.NewNetwork(t), Config{Authenticator: new(stubAuthenticator)})
-		require.NoError(t, client.opener.exchanger.begin(t.Context()))
+		require.NoError(t, client.opener.exchanger.Begin(t.Context()))
 
 		require.ErrorIs(t, client.Connect(t.Context()), os.ErrDeadlineExceeded)
 	})
@@ -408,7 +409,7 @@ func TestConnectToTheWrongPort(t *testing.T) {
 		want string
 	}{
 		{
-			errHungUp, nil, hangUp, "closed without TLS",
+			nil, nil, hangUp, "closed without TLS",
 			"broker may expect TLS: waiting for the CONNACK packet: broker closed the connection",
 		},
 		{
@@ -482,8 +483,14 @@ func TestConnectToAKnownPort(t *testing.T) {
 func TestConnectToAKnownTLSPort(t *testing.T) {
 	t.Parallel()
 
-	secure := badCertificate(t)
-	address := serveTCP(t, func(conn *net.TCPConn) { secure(conn) }, hangUp)
+	server := httptest.NewUnstartedServer(nil)
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	secure := func(conn *net.TCPConn) {
+		_ = tls.Server(conn, &tls.Config{Certificates: server.TLS.Certificates}).HandshakeContext(t.Context())
+	}
+	address := serveTCP(t, secure, hangUp)
 	client, err := New(Config{Address: address, TLS: &tls.Config{InsecureSkipVerify: true}, Retry: NoRetry})
 	require.NoError(t, err)
 

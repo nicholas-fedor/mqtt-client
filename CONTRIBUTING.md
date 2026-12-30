@@ -81,6 +81,7 @@ The public packages are `mqtt` at the root, `packet`, `filestore`, `mqtttest` an
 | Internal package | Role |
 | --- | --- |
 | `internal/session` | Holds the session, shares it between goroutines and stores it |
+| `internal/link` | Runs one connection, from the dialing to the last packet |
 | `internal/errtext` | Keeps the text of others in errors short and on one line |
 | `internal/order` | Lets callers and items go one at a time, in the order in which they come |
 | `internal/interop` | Tests against brokers in containers |
