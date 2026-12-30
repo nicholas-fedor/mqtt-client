@@ -35,19 +35,27 @@ type Client struct {
 	session *session.Session
 	// consumer passes the messages of the broker to the handler.
 	consumer *consumer
-	// transport is the open connection, or nil.
-	transport *transport
+	// line is the connection in use, or nil.
+	line *line
 	// changed tells the calls that wait that a connection has begun or ended, or that nobody is busy.
 	changed *sync.Cond
 	// hooks calls the functions of the application.
 	hooks *order.Sequence[func()]
 	// ending counts the calls of EndSession that are under way.
 	ending int
-	// mu guards transport, ending and busy, and the end of life and stopped.
+	// mu guards line, ending and busy, and the end of life and stopped.
 	mu sync.Mutex
 	// busy reports that someone works on a connection. That is a call of Connect at first, then the goroutine that
 	// runs the connections, and in the end a call of EndSession.
 	busy bool
+}
+
+// line is a connection in use.
+type line struct {
+	// transport runs the connection.
+	transport *transport
+	// info describes the connection.
+	info Connection
 }
 
 // New returns a client that is not connected yet.
@@ -77,7 +85,7 @@ func New(config Config) (*Client, error) { //nolint:gocritic // The client keeps
 	stopped, settle := context.WithCancelCause(context.Background())
 	client := &Client{
 		life: life, finish: finish, stopped: stopped, settle: settle, config: &config, opener: nil, session: nil,
-		consumer: nil, transport: nil, changed: nil, hooks: order.NewSequence(func(call func()) { call() }), ending: 0,
+		consumer: nil, line: nil, changed: nil, hooks: order.NewSequence(func(call func()) { call() }), ending: 0,
 		mu: sync.Mutex{}, busy: false,
 	}
 
@@ -146,12 +154,12 @@ func (c *Client) Connect(ctx context.Context) error {
 //   - Connection: the description. It is empty when there is no connection.
 //   - bool: true when there is a connection.
 func (c *Client) Connection() (Connection, bool) {
-	transport, err := c.current()
+	line, err := c.current()
 	if err != nil {
 		return Connection{}, false
 	}
 
-	return transport.info, true
+	return line.info, true
 }
 
 // Done returns a channel that is closed when the client has stopped. A hook can still be running.
@@ -250,9 +258,9 @@ func (c *Client) conclude() {
 // current returns the open connection.
 //
 // Returns:
-//   - *transport: the connection.
+//   - *line: the connection.
 //   - error: an [ErrClosed] or [ErrConnectionLost] when there is none, or nil.
-func (c *Client) current() (*transport, error) {
+func (c *Client) current() (*line, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -260,11 +268,11 @@ func (c *Client) current() (*transport, error) {
 	case c.life.Err() != nil:
 		return nil, context.Cause(c.life)
 	case c.isOpen():
-		return c.transport, nil
-	case c.transport == nil:
+		return c.line, nil
+	case c.line == nil:
 		return nil, ErrConnectionLost
 	default:
-		return nil, c.transport.reason()
+		return nil, c.line.transport.reason()
 	}
 }
 
@@ -273,7 +281,7 @@ func (c *Client) current() (*transport, error) {
 // Returns:
 //   - bool: true when there is one. It is false once the connection has begun to end.
 func (c *Client) isOpen() bool {
-	return c.transport != nil && c.transport.open.Err() == nil
+	return c.line != nil && c.line.transport.isOpen()
 }
 
 // lose notes the end of a connection.
@@ -288,7 +296,7 @@ func (c *Client) lose(reason error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.transport = nil
+	c.line = nil
 
 	c.changed.Broadcast()
 
@@ -338,26 +346,30 @@ func (c *Client) rest() {
 //   - opened: the connection, which the broker has accepted.
 //
 // Returns:
-//   - *transport: the transport of the connection. The caller has to run it.
-func (c *Client) use(opened *handshake) *transport {
-	transport := c.newTransport(opened)
+//   - *line: the connection. The caller has to run its transport.
+func (c *Client) use(opened *admission) *line {
+	transport := newTransport(opened.handshake, transportConfig{
+		session: c.session, receive: c.consumer.receive, terms: opened.terms, keepAlive: opened.info.KeepAlive,
+		pingTimeout: c.config.PingTimeout,
+	})
+	line := &line{transport: transport, info: opened.info}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.transport = transport
+	c.line = line
 
 	c.changed.Broadcast()
 
 	if c.config.OnConnect != nil {
-		c.hooks.Add(func() { c.config.OnConnect(transport.info) })
+		c.hooks.Add(func() { c.config.OnConnect(line.info) })
 	}
 
 	if c.life.Err() != nil {
 		transport.leave(packet.NormalDisconnection, nil)
 	}
 
-	return transport
+	return line
 }
 
 // within returns a context that also ends with the life of a connection or a client.

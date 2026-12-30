@@ -102,7 +102,7 @@ func TestTransportKeepsTheFirstReason(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		client, broker := opened(t, Config{}, accepted)
-		transport := client.transport
+		transport := client.line.transport
 
 		transport.fail(errStub)
 		transport.fail(errSilent)
@@ -121,7 +121,7 @@ func TestTransportWriteFailsAfterTheEnd(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		client, _ := opened(t, Config{}, accepted)
-		transport := client.transport
+		transport := client.line.transport
 
 		synctest.Wait()
 		transport.fail(errStub)
@@ -143,7 +143,7 @@ func TestTransportSendRefusesABadPacket(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client, _ := opened(t, Config{}, accepted)
 
-		require.ErrorIs(t, client.transport.send(&packet.Publish{Topic: "#"}), packet.ErrMalformed)
+		require.ErrorIs(t, client.line.transport.send(&packet.Publish{Topic: "#"}), packet.ErrMalformed)
 	})
 }
 
@@ -153,7 +153,7 @@ func TestTransportEndedInProgress(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		client, _ := opened(t, Config{}, accepted)
-		transport := client.transport
+		transport := client.line.transport
 		transport.wrote(errSilent)
 		transport.fail(errStub)
 
@@ -173,7 +173,7 @@ func TestTransportLateAlarm(t *testing.T) {
 		result := start(func() error { return client.Disconnect(t.Context()) })
 
 		synctest.Wait()
-		client.transport.check()
+		client.line.transport.check()
 		broker.Expect(normalEnd)
 		broker.Close()
 		require.NoError(t, <-result)
@@ -209,7 +209,7 @@ func TestTransportAlarmOrWrite(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				client, broker := opened(t, Config{}, accepted)
-				transport := client.transport
+				transport := client.line.transport
 
 				time.Sleep(time.Second)
 				synctest.Wait()
@@ -257,7 +257,7 @@ func TestTransportKeepsTheFarewell(t *testing.T) {
 		{"broker breaks the protocol", func(_ *Client, broker *wire.Broker) { broker.Send(pingReq) }},
 		{
 			"DisconnectWithWill",
-			func(client *Client, _ *wire.Broker) { client.transport.leave(packet.DisconnectWithWill, nil) },
+			func(client *Client, _ *wire.Broker) { client.line.transport.leave(packet.DisconnectWithWill, nil) },
 		},
 	}
 

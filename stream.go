@@ -29,7 +29,7 @@ type stream struct {
 	// written is when the last packet of the handshake was written.
 	written time.Duration
 	// version is the version of the connection.
-	version Version
+	version packet.Version
 }
 
 // How the first packet of the other side starts.
@@ -55,7 +55,7 @@ var errHungUp = errors.New("broker closed the connection")
 //
 // Returns:
 //   - *stream: the stream.
-func newStream(conn net.Conn, version Version, limit uint32) *stream {
+func newStream(conn net.Conn, version packet.Version, limit uint32) *stream {
 	stream := &stream{
 		conn: conn, reader: nil, start: time.Now(), first: "", arrival: atomic.Int64{}, written: 0, version: version,
 	}
@@ -193,7 +193,7 @@ func (s *stream) write(data []byte) error {
 //
 // Returns:
 //   - []byte: the bytes of the packet. There are none when 3.1.1 has no packet for the code or the properties.
-func farewell(version Version, code ReasonCode, properties *packet.Properties) []byte {
+func farewell(version packet.Version, code packet.ReasonCode, properties *packet.Properties) []byte {
 	encoded, err := packet.Append(nil, version, &packet.Disconnect{Properties: properties, ReasonCode: code})
 	if err != nil {
 		return nil

@@ -74,7 +74,7 @@ func (t *transport) write() {
 		if err != nil {
 			// The reader still gets to a reason that the broker sent. After the end there is none to wait for.
 			if t.life.Err() != nil {
-				_ = t.stream.conn.Close()
+				t.close()
 			}
 
 			return

@@ -18,28 +18,33 @@ import (
 //
 // Parameters:
 //   - ctx: bounds the opening. The connection outlives it.
+//   - address: the host and the port of the broker.
+//   - open: the dial function, or nil for TCP.
+//   - settings: the configuration of TLS with the name of the server, or nil for a connection without TLS.
 //
 // Returns:
 //   - [net.Conn]: the connection, after the TLS handshake if there is one.
 //   - error: an error of the dial function or of TLS, or nil.
-func (c *Config) dial(ctx context.Context) (net.Conn, error) {
-	open := c.Dial
+func dial(
+	ctx context.Context, address string, open func(ctx context.Context, network, address string) (net.Conn, error),
+	settings *tls.Config,
+) (net.Conn, error) {
 	if open == nil {
 		open = new(net.Dialer).DialContext
 	}
 
-	conn, err := open(ctx, "tcp", c.Address)
+	conn, err := open(ctx, "tcp", address)
 	if err != nil {
 		err = fmt.Errorf("opening the connection: %w", errtext.Wrap(err))
 
 		return nil, &networkError{err: err, endedUnanswered: false}
 	}
 
-	if c.TLS == nil {
+	if settings == nil {
 		return conn, nil
 	}
 
-	secured := tls.Client(conn, c.TLS)
+	secured := tls.Client(conn, settings)
 
 	err = secured.HandshakeContext(ctx)
 	if err != nil {
