@@ -89,6 +89,24 @@ func (e *ReasonError) Error() string {
 	return text
 }
 
+// inspectRefusal returns what the reaction to a refusal by the broker depends on.
+//
+// Parameters:
+//   - failure: any error.
+//
+// Returns:
+//   - packet.Type: the type of the packet with the refusal.
+//   - ReasonCode: the reason code.
+//   - bool: false when the error has no [ReasonError].
+func inspectRefusal(failure error) (packet.Type, ReasonCode, bool) {
+	refusal, ok := errors.AsType[*ReasonError](failure)
+	if !ok {
+		return 0, 0, false
+	}
+
+	return refusal.Packet, refusal.Code, true
+}
+
 // newReasonError returns the [ReasonError] of a packet.
 //
 // Parameters:

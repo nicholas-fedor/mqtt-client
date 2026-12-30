@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"math"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -18,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -88,28 +86,6 @@ func failing(network *wire.Network, times int) func(context.Context, string, str
 	}
 }
 
-// TestBackoff proves that the wait doubles up to a minute, and that up to half of it is left to chance.
-func TestBackoff(t *testing.T) {
-	t.Parallel()
-
-	for failures, longest := range map[int]time.Duration{
-		1: time.Second, 2: 2 * time.Second, 6: 32 * time.Second, 7: time.Minute, 8: time.Minute, math.MaxInt32: time.Minute,
-	} {
-		seen := map[time.Duration]bool{}
-
-		for range 100 {
-			wait, again := backoff(failures, errStub)
-			assert.True(t, again)
-			assert.LessOrEqual(t, wait, longest)
-			assert.Greater(t, wait, longest/2)
-
-			seen[wait] = true
-		}
-
-		assert.Greater(t, len(seen), 1)
-	}
-}
-
 // TestConnectTriesAgain proves that Connect tries again after an error that can pass, and that the
 // application learns of each failure.
 func TestConnectTriesAgain(t *testing.T) {
@@ -117,8 +93,7 @@ func TestConnectTriesAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		events := new(record)
 		network := wire.NewNetwork(t)
-		client := clientFor(t, network, events.watching(Config{}))
-		client.config.Dial = failing(network, 2)
+		client := clientFor(t, network, events.watching(Config{Dial: failing(network, 2)}))
 		begin := time.Now()
 		result := start(func() error { return client.Connect(t.Context()) })
 
@@ -226,8 +201,7 @@ func TestConnectEndsWithItsContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		events := new(record)
 		network := wire.NewNetwork(t)
-		client := clientFor(t, network, events.watching(Config{}))
-		client.config.Dial = failing(network, 2)
+		client := clientFor(t, network, events.watching(Config{Dial: failing(network, 3)}))
 
 		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
 		defer cancel()
@@ -236,7 +210,6 @@ func TestConnectEndsWithItsContext(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.ErrorIs(t, err, errStub)
 
-		client.config.Dial = failing(network, 1)
 		accept(t, network, start(func() error { return client.Connect(t.Context()) }), accepted)
 
 		_, failures := events.all()
@@ -248,8 +221,7 @@ func TestConnectEndsWithItsContext(t *testing.T) {
 func TestConnectOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		client := clientFor(t, wire.NewNetwork(t), Config{OnError: func(err error) { t.Error(err) }})
-		client.config.Dial = failing(nil, 1)
+		client := clientFor(t, nil, Config{Dial: failing(nil, 1), OnError: func(err error) { t.Error(err) }})
 
 		require.ErrorIs(t, client.Connect(t.Context()), errStub)
 		synctest.Wait()
@@ -533,8 +505,7 @@ func TestReconnectQueueTellsWhy(t *testing.T) {
 func TestCallsBeforeConnect(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		client := clientFor(t, wire.NewNetwork(t), Config{})
-		client.config.Dial = failing(nil, 1)
+		client := clientFor(t, nil, Config{Dial: failing(nil, 1)})
 
 		publish := func() error {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -552,21 +523,4 @@ func TestCallsBeforeConnect(t *testing.T) {
 		require.ErrorIs(t, err, errStub)
 		assert.NotContains(t, err.Error(), "no connection yet")
 	})
-}
-
-// TestIsPassing proves which errors can go away on their own.
-func TestIsPassing(t *testing.T) {
-	t.Parallel()
-
-	for code, passing := range map[ReasonCode]bool{
-		packet.ServerUnavailable: true, packet.ServerBusy: true, packet.QuotaExceeded: true,
-		packet.ConnectionRateExceeded: true, packet.NotAuthorized: false, packet.Banned: false,
-		packet.UseAnotherServer: false,
-	} {
-		assert.Equal(t, passing, isPassing(newReasonError(packet.TypeConnAck, code, "", nil)), "%+v", code)
-	}
-
-	assert.True(t, isPassing(fmt.Errorf("attempt: %w", &link.NetworkError{Err: errStub})))
-	assert.False(t, isPassing(&link.NetworkError{Err: stubError(true)}))
-	assert.False(t, isPassing(errStub))
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
+	"github.com/nicholas-fedor/mqtt-client/internal/supervisor"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -43,13 +44,13 @@ func TestNewConnection(t *testing.T) {
 		{"3.1.1", &packet.ConnAck{SessionPresent: true}, unlimited311},
 		{
 			"5.0 with every property", &packet.ConnAck{Properties: &packet.Properties{
-				AssignedClientIdentifier: "chosen", ReasonString: "hello", ResponseInformation: "base", ServerReference: "other",
+				ReasonString: "hello", ResponseInformation: "base", ServerReference: "other",
 				UserProperties: user, ServerKeepAlive: new(uint16(0)), MaximumPacketSize: 1, ReceiveMaximum: 2,
 				TopicAliasMaximum: 3, MaximumQoS: new(AtMostOnce), RetainAvailable: new(false),
 				WildcardSubscriptionAvailable: new(false), SubscriptionIdentifiersAvailable: new(false),
 				SharedSubscriptionAvailable: new(false), SessionExpiryInterval: new(uint32(0)),
 			}}, Connection{
-				ClientID: "chosen", Reason: "hello", ResponseInformation: "base", ServerReference: "other",
+				ClientID: "c", Reason: "hello", ResponseInformation: "base", ServerReference: "other",
 				UserProperties: user, MaximumPacketSize: 1, ReceiveMaximum: 2, TopicAliasMaximum: 3, Version: V5,
 			},
 		},
@@ -65,7 +66,9 @@ func TestNewConnection(t *testing.T) {
 			if connect.Version == V5 {
 				connect.Properties.SessionExpiryInterval = new(uint32(5))
 			}
-			assert.Equal(t, test.want, newConnection(connect, test.answer))
+			assert.Equal(t, test.want, newConnection(&supervisor.Admission{
+				Connect: connect, Answer: test.answer, ClientID: "c",
+			}))
 		})
 	}
 }

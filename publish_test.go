@@ -491,8 +491,9 @@ func assertUsable(t *testing.T, client *Client, broker *wire.Broker) {
 func TestPublishAllocations(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		near, far := net.Pipe()
-		client := clientFor(t, wire.NewNetwork(t), Config{})
-		client.config.Dial = func(context.Context, string, string) (net.Conn, error) { return near, nil }
+		client := clientFor(t, nil, Config{
+			Dial: func(context.Context, string, string) (net.Conn, error) { return near, nil },
+		})
 
 		result := start(func() error { return client.Connect(t.Context()) })
 		broker := wire.NewBroker(t, far)

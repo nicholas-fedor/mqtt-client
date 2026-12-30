@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
+	"github.com/nicholas-fedor/mqtt-client/internal/supervisor"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -60,12 +61,12 @@ type Connection struct {
 // newConnection returns the description of a connection that the broker accepted.
 //
 // Parameters:
-//   - connect: the CONNECT packet of the client, with properties.
-//   - answer: the CONNACK packet of the broker.
+//   - opened: the connection.
 //
 // Returns:
 //   - Connection: the description.
-func newConnection(connect *packet.Connect, answer *packet.ConnAck) Connection {
+func newConnection(opened *supervisor.Admission) Connection {
+	connect, answer := opened.Connect, opened.Answer
 	properties := cmp.Or(answer.Properties, new(packet.Properties))
 
 	expiry := time.Duration(valueOr(
@@ -76,7 +77,7 @@ func newConnection(connect *packet.Connect, answer *packet.ConnAck) Connection {
 	}
 
 	return Connection{
-		ClientID:                cmp.Or(properties.AssignedClientIdentifier, connect.ClientID),
+		ClientID:                opened.ClientID,
 		Reason:                  properties.ReasonString,
 		ResponseInformation:     properties.ResponseInformation,
 		ServerReference:         properties.ServerReference,

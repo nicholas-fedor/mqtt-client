@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/supervisor"
 	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -96,14 +97,14 @@ func TestClientStartAfterClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		network := wire.NewNetwork(t)
 		client := clientFor(t, network, Config{})
-		opening := make(chan *admission)
+		opening := make(chan *supervisor.Admission)
 
 		first, err := client.claim(t.Context())
 		require.NoError(t, err)
 		assert.True(t, first)
 
 		go func() {
-			opened, err := client.opener.establish(t.Context())
+			opened, err := client.opener.Reach(t.Context())
 			assert.NoError(t, err)
 
 			opening <- opened
