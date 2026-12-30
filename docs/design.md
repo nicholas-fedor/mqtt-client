@@ -361,6 +361,8 @@ A message at QoS 2 is in the store as soon as the application has acknowledged i
 
 The session belongs to a client identifier. A store that holds the session of another one is an error, because its messages would reach the broker under the wrong name.
 
+A clean start discards the stored session, also one with records that cannot be read. The broker discards its part only for the same client identifier. The client therefore takes the identifier from its record first, and damage to other records does not matter.
+
 ### Ending a Session
 
 5.0 can end a session with the DISCONNECT packet. In 3.1.1, and when there is no connection, it takes a connection with a clean start. That connection carries no will, since its only purpose is to end. The client forgets its own part last. After an error both parts are still there, and the call can be repeated.

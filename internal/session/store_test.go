@@ -90,31 +90,60 @@ func TestStoreMissing(t *testing.T) {
 	assert.Empty(t, clientID)
 }
 
-// TestStoreDiscard proves that a clean start empties the store and names the client identifier that was in it. A
-// session that cannot be read goes too.
+// TestStoreDiscard proves that a clean start empties the store and names the client identifier that was in it.
+//
+// Damage to other records does not matter.
 func TestStoreDiscard(t *testing.T) {
 	t.Parallel()
 
-	store := &memory{records: map[string][]byte{"client": []byte("\x01c")}}
-	session := New(Hooks{}, queueLimit, store)
+	client := []byte("\x01c")
 
-	clientID, err := session.Discard()
-	require.NoError(t, err)
-	assert.Equal(t, "c", clientID)
-	assert.Empty(t, store.records)
-	assert.False(t, session.Resumable())
+	// The order of a map is random, so with this many damaged records one of them almost always comes first.
+	damaged := map[string][]byte{"client": client}
+	for id := range uint16(100) {
+		damaged[messageKey(id)] = []byte{0}
+	}
 
-	store.records["other"] = []byte{0}
-	clientID, err = session.Discard()
-	require.NoError(t, err)
-	assert.Empty(t, clientID)
-	assert.Empty(t, store.records)
+	// The cases hold the records in the store, and the client identifier.
+	for name, test := range map[string]struct {
+		records map[string][]byte
+		want    string
+	}{
+		"whole session":      {map[string][]byte{"client": client}, "c"},
+		"damaged messages":   {damaged, "c"},
+		"damaged identifier": {map[string][]byte{"client": {0}}, ""},
+		"no identifier":      {map[string][]byte{"other": {0}}, ""},
+		"nothing":            {map[string][]byte{}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	store.loading = errStub
-	_, err = session.Discard()
-	require.ErrorIs(t, err, errStub)
+			store := &memory{records: test.records}
+			session := New(Hooks{}, queueLimit, store)
 
-	store.loading, store.applying = nil, errStub
-	_, err = session.Discard()
-	require.ErrorIs(t, err, errStub)
+			clientID, err := session.Discard()
+			require.NoError(t, err)
+			assert.Equal(t, test.want, clientID)
+			assert.Empty(t, store.records)
+			assert.False(t, session.Resumable())
+		})
+	}
+}
+
+// TestStoreDiscardFails proves that a clean start returns the errors of the store.
+func TestStoreDiscardFails(t *testing.T) {
+	t.Parallel()
+
+	// The cases hold a store that cannot return its records, and one that cannot delete them.
+	for name, store := range map[string]*memory{
+		"loading":  {loading: errStub},
+		"applying": {applying: errStub},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := New(Hooks{}, queueLimit, store).Discard()
+			require.ErrorIs(t, err, errStub)
+		})
+	}
 }

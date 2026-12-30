@@ -53,6 +53,23 @@ func appendRecord(record []byte, content packet.Packet) ([]byte, error) {
 	return record, nil
 }
 
+// contentOf returns the content of a record.
+//
+// Parameters:
+//   - key: the key of the record.
+//   - record: the record as it is in the store.
+//
+// Returns:
+//   - []byte: the record without its version.
+//   - error: an [ErrRecord] for an empty record or another version, or nil.
+func contentOf(key string, record []byte) ([]byte, error) {
+	if len(record) == 0 || record[0] != recordVersion {
+		return nil, fmt.Errorf("%w %q: unknown version", ErrRecord, key)
+	}
+
+	return record[1:], nil
+}
+
 // deliveryKey returns the key of a message from the broker.
 //
 // Parameters:

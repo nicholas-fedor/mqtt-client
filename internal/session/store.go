@@ -35,7 +35,7 @@ func (s *Session) Clear() error {
 // identifier.
 //
 // Returns:
-//   - string: the client identifier of the discarded session, or empty when there is none that can be read.
+//   - string: the client identifier of the discarded session, or empty when its record is missing or cannot be read.
 //   - error: an error of the store, or nil.
 func (s *Session) Discard() (string, error) {
 	if s.store == nil {
@@ -47,16 +47,14 @@ func (s *Session) Discard() (string, error) {
 		return "", err
 	}
 
-	discarded := newState(Hooks{Refusal: nil, Report: nil}, 0, true)
-
-	_ = discarded.load(records) //nolint:errcheck // A session that cannot be read is discarded as well.
+	clientID, _ := contentOf(clientKind, records[clientKind]) //nolint:errcheck // The rest is discarded without it too.
 
 	err = s.store.Apply(nil, slices.Collect(maps.Keys(records)))
 	if err != nil {
 		return "", fmt.Errorf("discarding the stored session: %w", err)
 	}
 
-	return discarded.clientID, nil
+	return string(clientID), nil
 }
 
 // Flush stores what has changed since the last batch. There must not be a connection.
