@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Report the reason of the broker after a failed write by @nicholas-fedor in [#78](https://github.com/nicholas-fedor/mqtt-client/pull/78)
 - Find the client identifier of a damaged session on a clean start by @nicholas-fedor in [#76](https://github.com/nicholas-fedor/mqtt-client/pull/76)
 
 ## [0.2.0] - 2026-12-25
