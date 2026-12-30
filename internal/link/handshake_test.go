@@ -24,25 +24,6 @@ import (
 // The client can still read what it sent before.
 type deafConn struct {
 	net.Conn
-
-	// reason is the error of a read, or nil for a read of the connection.
-	reason error
-	// end is the error of a read of the connection that fails, or nil for the error of the connection.
-	end error
-}
-
-// Read reads from the connection.
-func (d *deafConn) Read(buffer []byte) (int, error) {
-	if d.reason != nil {
-		return 0, d.reason
-	}
-
-	count, err := d.Conn.Read(buffer)
-	if err != nil && d.end != nil {
-		err = d.end
-	}
-
-	return count, err
 }
 
 // Write fails.
@@ -52,7 +33,7 @@ func (*deafConn) Write([]byte) (int, error) {
 
 // TestHandshakeRefusedEarly proves that the client reads the answer of a broker that has read only a part of the packet.
 //
-// Without a refusal, the error is that of the write. A broker that stays silent holds it up for a second.
+// Without a refusal or a broken rule, the error is that of the write. A broker that stays silent holds it up for a second.
 func TestHandshakeRefusedEarly(t *testing.T) {
 	t.Parallel()
 
@@ -63,11 +44,15 @@ func TestHandshakeRefusedEarly(t *testing.T) {
 		answer []byte
 		wait   time.Duration
 	}{
-		"refused":   {"refused: CONNACK Unsupported Protocol Version (0x84)", refused, 0},
-		"accepted":  {failed, accepted, 0},
-		"malformed": {failed, []byte{0x20, 0}, 0},
-		"TLS":       {errNeedsTLS.Error(), []byte("\x15\x03\x03\x00\x02\x02\x0a"), 0},
-		"silent":    {failed, nil, time.Second},
+		"refused":  {"refused: CONNACK Unsupported Protocol Version (0x84)", refused, 0},
+		"accepted": {failed, accepted, 0},
+		"malformed": {
+			"waiting for the CONNACK packet: reading CONNACK: malformed packet: packet ends inside the acknowledge flags",
+			[]byte{0x20, 0},
+			0,
+		},
+		"TLS":    {errNeedsTLS.Error(), []byte("\x15\x03\x03\x00\x02\x02\x0a"), 0},
+		"silent": {failed, nil, time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -116,11 +101,13 @@ func TestHandshakeCutOff(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			near, _ := net.Pipe()
+			near, far := net.Pipe()
+			require.NoError(t, far.Close())
+
 			opening, err := NewHandshake(&packet.Connect{Version: packet.V5}, 0, nil, refuse)
 			require.NoError(t, err)
 
-			_, err = opening.Run(t.Context(), &deafConn{Conn: near, reason: test.reason})
+			_, err = opening.Run(t.Context(), &deafConn{Conn: &wire.EndingConn{Conn: near, End: test.reason}})
 			require.ErrorIs(t, err, test.want)
 
 			lost, ok := errors.AsType[*NetworkError](err)
@@ -140,7 +127,7 @@ func TestHandshakeCutOffByTheClient(t *testing.T) {
 		opening, err := NewHandshake(&packet.Connect{Version: packet.V5}, 0, nil, refuse)
 		require.NoError(t, err)
 
-		_, err = opening.Run(t.Context(), &deafConn{Conn: near, end: context.Canceled})
+		_, err = opening.Run(t.Context(), &deafConn{Conn: &wire.EndingConn{Conn: near, End: context.Canceled}})
 		require.ErrorIs(t, err, errStub)
 	})
 }

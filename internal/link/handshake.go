@@ -26,7 +26,7 @@ type Handshake struct {
 	connect *packet.Connect
 	// refusal returns the error for a refusal by the broker.
 	refusal session.Refusal
-	// writing is the turn to write. It guards requested and ended.
+	// writing is the turn to write. It guards requested.
 	writing order.Turn
 	// request holds the bytes of the CONNECT packet.
 	request []byte
@@ -34,8 +34,6 @@ type Handshake struct {
 	maximum uint32
 	// requested reports that the CONNECT packet is written.
 	requested bool
-	// ended reports that nothing else can be written.
-	ended bool
 }
 
 var (
@@ -66,7 +64,7 @@ func NewHandshake(
 
 	return &Handshake{
 		stream: nil, exchanger: exchanger, connect: connect, refusal: refusal,
-		writing: order.NewTurn(), request: request, maximum: maximum, requested: false, ended: false,
+		writing: order.NewTurn(), request: request, maximum: maximum, requested: false,
 	}, nil
 }
 
@@ -98,7 +96,7 @@ func (h *Handshake) Leave() {
 		farewell(h.connect.Version, packet.NormalDisconnection, nil),
 	)
 	_, _ = io.Copy(io.Discard, h.stream.conn) //nolint:errcheck // The same.
-	_ = h.stream.conn.Close()
+	h.stream.close()
 }
 
 // Run opens the connection. After an error it closes the network connection.
@@ -202,12 +200,11 @@ func (h *Handshake) close(words []byte) {
 	h.writing.Await()
 	defer h.writing.Pass()
 
-	if h.requested && !h.ended && len(words) > 0 {
+	if h.requested && !h.stream.closed.Load() && len(words) > 0 {
 		_, _ = h.stream.conn.Write(words) //nolint:errcheck // The connection is about to close.
 	}
 
-	h.ended = true
-	_ = h.stream.conn.Close()
+	h.stream.close()
 }
 
 // converse sends the CONNECT packet and answers the broker until it accepts the client.
@@ -256,7 +253,7 @@ func (h *Handshake) converse(ctx context.Context) (*packet.ConnAck, error) {
 // Returns:
 //   - [*time.Timer]: the timer. The caller has to stop it.
 func (h *Handshake) limit() *time.Timer {
-	return time.AfterFunc(drainTime, func() { _ = h.stream.conn.Close() })
+	return time.AfterFunc(drainTime, h.stream.close)
 }
 
 // lost describes an error of the connection.
@@ -290,30 +287,25 @@ func (h *Handshake) lost(ctx context.Context, err error) error {
 // unsent describes an error of a write.
 //
 // The broker can refuse the client before it has read the whole packet, and its answer then says more than the error.
-// The client waits up to a second for it. The transport can give the reason of the server too, as the error of a read.
+// The client waits up to a second for it.
 //
 // Parameters:
 //   - ctx: the context whose end closes the connection.
 //   - failure: the error of the write.
 //
 // Returns:
-//   - error: the refusal of the broker, or else the description of the reason or of the failed write.
+//   - error: the refusal of the broker, or else the description of the error that broke the connection.
 func (h *Handshake) unsent(ctx context.Context, failure error) error {
-	limit := h.limit()
+	defer h.limit().Stop()
+
 	received, err := h.stream.next()
-	// After the limit, the client itself has ended the read.
-	inTime := limit.Stop()
 
 	answer, ok := received.(*packet.ConnAck)
 	if ok && answer.ReasonCode.IsError() {
 		return h.accept(ctx, answer)
 	}
 
-	if err != nil && inTime && !isBroken(err) && packet.CodeOf(err) == packet.UnspecifiedError {
-		failure = err
-	}
-
-	return h.lost(ctx, failure)
+	return h.lost(ctx, origin(failure, err))
 }
 
 // write writes a packet of the client.
@@ -331,7 +323,7 @@ func (h *Handshake) write(ctx context.Context, request []byte) error {
 	}
 	defer h.writing.Pass()
 
-	if h.ended {
+	if h.stream.closed.Load() {
 		return net.ErrClosed
 	}
 

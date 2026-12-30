@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/link"
+	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -145,7 +146,7 @@ func TestSupervisorLosesABorrowedConnection(t *testing.T) {
 						return nil, err
 					}
 
-					return &brokenConn{Conn: conn, failure: failure}, nil
+					return &wire.EndingConn{Conn: conn, End: failure}, nil
 				}
 
 				result := start(func() error { return client.Connect(t.Context()) })

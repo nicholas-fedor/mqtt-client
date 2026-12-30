@@ -79,8 +79,8 @@ func Dial(
 func isBroken(failure error) bool {
 	_, network := errors.AsType[net.Error](failure)
 
-	broken := network || errors.Is(failure, io.EOF) || errors.Is(failure, io.ErrUnexpectedEOF) ||
-		errors.Is(failure, io.ErrClosedPipe) || errors.Is(failure, errHungUp)
+	broken := network || errors.Is(failure, errHungUp) || errors.Is(failure, io.ErrUnexpectedEOF) ||
+		errors.Is(failure, io.ErrClosedPipe)
 
 	return broken && !isMismatch(failure)
 }

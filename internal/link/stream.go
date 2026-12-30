@@ -28,6 +28,8 @@ type stream struct {
 	arrival atomic.Int64
 	// written is when the last packet of the handshake was written.
 	written time.Duration
+	// closed tells whether the client has closed the connection.
+	closed atomic.Bool
 	// version is the version of the connection.
 	version packet.Version
 }
@@ -57,7 +59,8 @@ var errHungUp = errors.New("broker closed the connection")
 //   - *stream: the stream.
 func newStream(conn net.Conn, version packet.Version, limit uint32) *stream {
 	stream := &stream{
-		conn: conn, reader: nil, start: time.Now(), first: "", arrival: atomic.Int64{}, written: 0, version: version,
+		conn: conn, reader: nil, start: time.Now(), first: "", arrival: atomic.Int64{}, written: 0,
+		closed: atomic.Bool{}, version: version,
 	}
 
 	stream.reader = packet.NewReader(stream, version, limit)
@@ -72,7 +75,8 @@ func newStream(conn net.Conn, version packet.Version, limit uint32) *stream {
 //
 // Returns:
 //   - int: the number of bytes.
-//   - error: the error of the connection, or nil. It is [io.EOF] too after a first byte that is not MQTT.
+//   - error: the error of the connection, or nil. It is [io.EOF] too after a first byte that is not MQTT, and
+//     [net.ErrClosed] after the client has closed the connection.
 func (s *stream) Read(data []byte) (int, error) {
 	if s.isForeign() {
 		// The first bytes can look like the start of a long packet, whose end never comes.
@@ -97,11 +101,27 @@ func (s *stream) Read(data []byte) (int, error) {
 		}
 	}
 
-	if err == nil || errors.Is(err, io.EOF) {
+	if err == nil {
+		return count, nil
+	}
+
+	if s.closed.Load() {
+		// Connections have errors of their own for this, which would look like a reason of the broker.
+		return count, net.ErrClosed
+	}
+
+	if errors.Is(err, io.EOF) {
 		return count, err //nolint:wrapcheck // The packet reader compares the error with io.EOF.
 	}
 
 	return count, errtext.Wrap(err)
+}
+
+// close closes the network connection at once, which ends every read and write.
+func (s *stream) close() {
+	s.closed.Store(true)
+
+	_ = s.conn.Close()
 }
 
 // isForeign reports whether the other side does not speak MQTT. Only a CONNACK packet or an AUTH packet can answer the
