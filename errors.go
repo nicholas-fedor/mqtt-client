@@ -53,7 +53,14 @@ var (
 	// ErrUnsupported reports something that the broker or the version of the connection does not have.
 	ErrUnsupported = packet.ErrUnsupported
 	// ErrTooLarge reports a packet above the size limit of its receiver.
+	//
+	// The connection ends when a packet of the broker is above [Config.MaximumPacketSize], and a call that waits can
+	// return that too.
 	ErrTooLarge = packet.ErrTooLarge
+	// ErrRequestTooLarge reports a message, or a request to subscribe or unsubscribe, that is too large to send.
+	//
+	// As a rule, it is above the limit of the broker. It is an [ErrTooLarge] too.
+	ErrRequestTooLarge = session.ErrRequestTooLarge
 )
 
 // Error describes the refusal.

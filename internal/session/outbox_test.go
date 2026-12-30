@@ -85,7 +85,7 @@ func TestResendRefused(t *testing.T) {
 		change func(terms *Terms)
 		name   string
 	}{
-		{packet.ErrTooLarge, func(terms *Terms) { terms.MaximumPacketSize = 10 }, "size"},
+		{ErrRequestTooLarge, func(terms *Terms) { terms.MaximumPacketSize = 10 }, "size"},
 		{packet.ErrUnsupported, func(terms *Terms) { terms.MaximumQoS = packet.AtLeastOnce }, "QoS"},
 		{packet.ErrUnsupported, func(terms *Terms) { terms.Retain = false }, "retained message"},
 	}
@@ -132,7 +132,7 @@ func TestResendRefusedAtQoS1(t *testing.T) {
 	rig.terms.MaximumPacketSize = 10
 	rig.reconnect()
 	assert.Empty(t, rig.next())
-	assertFailed(t, sent, packet.ErrTooLarge, ErrUnconfirmed)
+	assertFailed(t, sent, ErrRequestTooLarge, ErrUnconfirmed)
 	assert.Equal(t, []string{"client"}, keys(rig.records))
 }
 

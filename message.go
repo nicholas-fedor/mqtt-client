@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
+	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -129,7 +130,7 @@ func (m *Message) publish(config *Config) (packet.Publish, error) {
 	// Any payload is valid. The check goes without it, because it copies the packet.
 	err = config.check(&publish)
 	if err != nil {
-		return packet.Publish{}, err
+		return packet.Publish{}, session.RequestError(err) //nolint:wrapcheck // The error names the packet.
 	}
 
 	publish.PacketID = 0

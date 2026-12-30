@@ -43,7 +43,8 @@ type Result struct {
 // Returns:
 //   - Result: the answer of the broker.
 //   - error: a [*ReasonError] when the broker refuses the message, another error, or nil. It is an
-//     [ErrUnconfirmed] when the broker may have the message.
+//     [ErrUnconfirmed] when the broker may have the message, and an [ErrRequestTooLarge] when a shorter message
+//     would help.
 func (c *Client) Publish(ctx context.Context, message Message) (Result, error) {
 	queued, err := c.enqueue(ctx, message)
 	if err != nil {

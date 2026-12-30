@@ -192,7 +192,10 @@ func TestPublishUnsupported(t *testing.T) {
 			ErrUnsupported, "QoS", acceptedWith(wire.Property(0x24, []byte{1})), Message{Topic: "t", QoS: ExactlyOnce},
 		},
 		{
-			ErrTooLarge, "size", acceptedWith(wire.Property(0x27, wire.U32(20))), Message{Topic: "t", Payload: make([]byte, 20)},
+			ErrRequestTooLarge,
+			"size",
+			acceptedWith(wire.Property(0x27, wire.U32(20))),
+			Message{Topic: "t", Payload: make([]byte, 20)},
 		},
 	}
 
@@ -204,6 +207,40 @@ func TestPublishUnsupported(t *testing.T) {
 
 				require.ErrorIs(t, <-publishing(t.Context(), client, test.message), test.want)
 				assertUsable(t, client, broker)
+			})
+		})
+	}
+}
+
+// TestPublishWhenTheBrokerSendsTooMuch proves that a message does not count as too large when it is a packet of the
+// broker that is above the limit of the client.
+func TestPublishWhenTheBrokerSendsTooMuch(t *testing.T) {
+	t.Parallel()
+
+	// The cases tell how the session goes on. One that lasts keeps the message until the call gives up.
+	for name, config := range map[string]Config{
+		"session lost": {MaximumPacketSize: 50, Retry: NoRetry},
+		"session kept": lasting(Config{MaximumPacketSize: 50}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				client, broker := opened(t, config, accepted)
+
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+
+				result := publishing(ctx, client, Message{Topic: "t", QoS: AtLeastOnce})
+
+				broker.Receive()
+				broker.Send(wire.Packet(0x30, make([]byte, 100)))
+				broker.Expect(disconnect(0x95))
+				broker.Close()
+
+				err := <-result
+				require.ErrorIs(t, err, ErrTooLarge)
+				require.ErrorIs(t, err, ErrConnectionLost)
+				require.NotErrorIs(t, err, ErrRequestTooLarge)
 			})
 		})
 	}

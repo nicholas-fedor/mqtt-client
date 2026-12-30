@@ -68,6 +68,8 @@ Where a specification leaves a choice, the client takes the one that loses no me
 
 A program that asks for something the connection cannot do gets an error. That covers an option that only 5.0 has on a 3.1.1 connection, a QoS above the broker's maximum and a packet above its size limit. A message that fails after its call has returned is reported too.
 
+A packet of the broker can also be too large, namely for the client. That ends the connection, and a call that waits gets the reason. An error for a packet that is too large therefore does not tell whose packet it was. Only `ErrRequestTooLarge` says that the call itself asked for too much.
+
 ### Untrusted Input
 
 A broker can claim any length and any limit. The client allocates for the bytes that arrive and for the messages that are there, never for what a field claims.
