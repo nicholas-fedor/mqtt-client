@@ -109,7 +109,7 @@ func NewTransport(opened *Handshake, shared *session.Session, config Config) *Tr
 
 // Close closes the network connection at once, which ends every read and write.
 func (t *Transport) Close() {
-	_ = t.stream.conn.Close()
+	t.stream.close()
 }
 
 // IsOpen reports whether the client can still send.
@@ -333,25 +333,6 @@ func (t *Transport) handle(received packet.Packet) error {
 	return t.session.Handle(received) //nolint:wrapcheck // The error names the packet.
 }
 
-// origin returns the error that broke the connection.
-//
-// Parameters:
-//   - failure: the error at hand.
-//
-// Returns:
-//   - error: the error of the last write if that failed, because the one at hand can follow from it. A packet that
-//     breaks a rule does not, so its error stays.
-func (t *Transport) origin(failure error) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if t.failure != nil && packet.CodeOf(failure) == packet.UnspecifiedError {
-		return t.failure
-	}
-
-	return failure
-}
-
 // read acts on the packets of the broker until the connection has ended.
 func (t *Transport) read() {
 	defer close(t.drained)
@@ -361,7 +342,10 @@ func (t *Transport) read() {
 		if err == nil {
 			err = t.handle(received)
 		} else {
-			err = t.origin(err)
+			t.mu.Lock()
+
+			err = origin(t.failure, err)
+			t.mu.Unlock()
 		}
 
 		if err != nil {

@@ -144,7 +144,7 @@ The options that only 5.0 has still go into the CONNECT packet of 3.1.1. Writing
 
 One limit covers the whole attempt. That includes the credentials function, the TLS handshake and a second attempt with the other version. When it passes, the connection is closed, which ends any read or write. Deadlines on the connection would not do, because a connection from the dial function can lack them.
 
-A refusal by the broker returns at once with its reason code. A broker can refuse a client before it has read the whole CONNECT packet, and the write then fails. The client still reads the answer, for up to a second, because it says more than the failed write. The reason of a server that closes a WebSocket connection counts in the same way.
+A refusal by the broker returns at once with its reason code. A broker can refuse a client before it has read the whole CONNECT packet, and the write then fails. The client still reads the answer, for up to a second, because it says more than the failed write.
 
 A broker can accept the client at the moment when the client gives up. It would then publish the will of a client that never got to work. The client therefore sends a DISCONNECT packet before it closes, unless the broker does not have the CONNECT packet yet. Both versions allow that before the CONNACK packet. A broker that does not read gets a second for it.
 
@@ -164,7 +164,7 @@ A large message on a slow connection can hold up the PINGREQ packet. The broker 
 
 The first reason for the end of a connection is the one that counts. What follows from it, such as an error of a closed connection, does not replace it. It does not hold back a DISCONNECT packet that waits to be written either.
 
-A write often fails because the broker has just ended the connection. The client may not have read its DISCONNECT packet by then, and that says more than the failed write. It can report that another client has taken over the session, which has to stop this one. The client therefore reads on after a failed write, for up to a second. If the broker gave no reason, the error of the write is the one that counts.
+A write often fails because the broker has just ended the connection. The client may not have read its DISCONNECT packet by then, and that says more than the failed write. It can report that another client has taken over the session, which has to stop this one. The client therefore reads on after a failed write, for up to a second. A TLS alert, the reason of a WebSocket server and a packet that breaks a rule count too. If the read finds only that the connection broke, the error of the write is the one that counts. The same is true when the client itself ends the read after that second. The same rule holds after a failed CONNECT packet. Of the packets that the client can read, only a refusal counts there.
 
 The connection is no longer open during that second, because the client can send nothing more. A message that arrives does not go to the handler. The client could not acknowledge it, so a broker that resumes the session would send it again after the application has acted on it. A message at QoS 0, or of a session that ends with the connection, is lost. A confirmation from the broker still counts. A new `Reauthenticate` fails, and one that is under way cannot end the wait for the reason.
 

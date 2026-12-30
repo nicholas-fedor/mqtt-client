@@ -4,10 +4,12 @@
 package link
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"testing"
 	"testing/synctest"
@@ -53,6 +55,26 @@ func TestStreamArrival(t *testing.T) {
 		assert.Equal(t, 2*time.Second, stream.lastArrival())
 		assert.Equal(t, 3*time.Second, stream.now())
 	})
+}
+
+// TestStreamClose proves that a read that the client itself ends fails with the same error on every connection.
+func TestStreamClose(t *testing.T) {
+	t.Parallel()
+
+	// The cases hold the error of the connection. That of a WebSocket connection is [context.Canceled].
+	for name, end := range map[string]error{"WebSocket": context.Canceled, "end": io.EOF, "pipe": io.ErrClosedPipe} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			near, _ := net.Pipe()
+			stream := newStream(&wire.EndingConn{Conn: near, End: end}, packet.V5, 0)
+			stream.close()
+
+			_, err := stream.next()
+			require.ErrorIs(t, err, net.ErrClosed)
+			require.NotErrorIs(t, err, end)
+		})
+	}
 }
 
 // TestStreamQuotesTheConnection proves that an error of the connection stays on one line when reading and when writing. A

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"testing"
 	"time"
 
@@ -72,6 +73,13 @@ func refuse(kind packet.Type, code packet.ReasonCode, _ string, _ *packet.Proper
 func running(t *testing.T) (*Transport, *wire.Broker, <-chan error) {
 	t.Helper()
 
+	return runningOn(t, func(conn net.Conn) net.Conn { return conn })
+}
+
+// runningOn does the same as running on a connection that the test can wrap.
+func runningOn(t *testing.T, wrap func(conn net.Conn) net.Conn) (*Transport, *wire.Broker, <-chan error) {
+	t.Helper()
+
 	opening, err := NewHandshake(&packet.Connect{Version: packet.V5}, 0, nil, refuse)
 	require.NoError(t, err)
 
@@ -82,7 +90,7 @@ func running(t *testing.T) (*Transport, *wire.Broker, <-chan error) {
 			return err
 		}
 
-		_, err = opening.Run(t.Context(), conn)
+		_, err = opening.Run(t.Context(), wrap(conn))
 
 		return err
 	})

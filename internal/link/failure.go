@@ -133,6 +133,25 @@ func (r *reportedError) Unwrap() error {
 	return r.err
 }
 
+// origin returns the error that broke a connection.
+//
+// A write often fails because the broker has just ended the connection. The next read can then get to the reason of the
+// broker, such as a TLS alert.
+//
+// Parameters:
+//   - write: the error of the last write, or nil.
+//   - read: the error of the read after it, or nil.
+//
+// Returns:
+//   - error: the error of the read, unless the write failed and the read says only that the connection broke.
+func origin(write, read error) error {
+	if write != nil && (read == nil || isBroken(read)) {
+		return write
+	}
+
+	return read
+}
+
 // unexpectedf returns a [packet.ErrProtocol] for something that the broker must not send.
 //
 // Parameters:

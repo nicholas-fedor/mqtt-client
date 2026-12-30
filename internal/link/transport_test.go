@@ -5,12 +5,16 @@ package link
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
@@ -51,6 +55,38 @@ func TestTransportWriteFailsAfterTheEnd(t *testing.T) {
 		require.ErrorIs(t, err, errStub)
 		require.NotErrorIs(t, err, errSilent)
 	})
+}
+
+// TestTransportCutOff proves that a failed write gives way to the reason of the broker that a read gets.
+//
+// A read that only finds the connection broken says no more than the write.
+func TestTransportCutOff(t *testing.T) {
+	t.Parallel()
+
+	refusal := errors.New("status 1008")
+	alert := &net.OpError{Op: "remote error", Err: errors.New("tls: bad certificate")}
+
+	// The cases hold the error of the read, and the reason for the end of the connection.
+	for name, test := range map[string]struct{ read, want error }{
+		"reason":      {refusal, refusal},
+		"TLS alert":   {alert, alert},
+		"broken rule": {packet.ErrMalformed, packet.ErrMalformed},
+		"end":         {io.EOF, errStub},
+		"reset":       {&net.OpError{Op: "read", Err: errors.New("connection reset by peer")}, errStub},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				transport, broker, ended := runningOn(t, func(conn net.Conn) net.Conn {
+					return &wire.EndingConn{Conn: conn, End: test.read}
+				})
+
+				transport.wrote(errStub)
+				broker.Close()
+				require.ErrorIs(t, <-ended, test.want)
+			})
+		})
+	}
 }
 
 // TestTransportSendRefusesABadPacket proves that a packet that cannot be written does not reach the
