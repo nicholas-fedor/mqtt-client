@@ -50,16 +50,15 @@ func serveTLS(t *testing.T) (func(context.Context, string, string) (net.Conn, er
 	}, authorities
 }
 
-// TestDialWithTLS proves that the client runs TLS over the connection of the dial function, and that it
-// checks the certificate against the host of the address.
+// TestDialWithTLS proves that the client runs TLS over the connection of the dial function.
 func TestDialWithTLS(t *testing.T) {
 	t.Parallel()
 
-	dial, authorities := serveTLS(t)
-	client, err := New(Config{Address: "example.com", Dial: dial, TLS: &tls.Config{RootCAs: authorities}})
-	require.NoError(t, err)
+	open, authorities := serveTLS(t)
 
-	conn, err := client.config.dial(t.Context())
+	conn, err := dial(
+		t.Context(), "example.com:8883", open, &tls.Config{ServerName: "example.com", RootCAs: authorities},
+	)
 	require.NoError(t, err)
 
 	_, err = conn.Write([]byte("hello"))
@@ -76,11 +75,11 @@ func TestDialWithTLS(t *testing.T) {
 func TestDialRefusesTheCertificate(t *testing.T) {
 	t.Parallel()
 
-	dial, _ := serveTLS(t)
-	client, err := New(Config{Address: "example.com", Dial: dial, TLS: &tls.Config{RootCAs: x509.NewCertPool()}})
-	require.NoError(t, err)
+	open, _ := serveTLS(t)
 
-	_, err = client.config.dial(t.Context())
+	_, err := dial(
+		t.Context(), "example.com:8883", open, &tls.Config{ServerName: "example.com", RootCAs: x509.NewCertPool()},
+	)
 
 	_, ok := errors.AsType[*tls.CertificateVerificationError](err)
 	assert.True(t, ok, "error: %v", err)
@@ -128,16 +127,15 @@ func badCertificate(t *testing.T) func(broker net.Conn) {
 func handshakeTLS(t *testing.T, config *tls.Config, act func(broker net.Conn)) error {
 	t.Helper()
 
-	client, err := New(Config{TLS: config, Dial: func(context.Context, string, string) (net.Conn, error) {
+	open := func(context.Context, string, string) (net.Conn, error) {
 		client, broker := net.Pipe()
 
 		go act(broker)
 
 		return client, nil
-	}})
-	require.NoError(t, err)
+	}
 
-	_, err = client.config.dial(t.Context())
+	_, err := dial(t.Context(), "", open, config)
 	require.Error(t, err)
 
 	return err

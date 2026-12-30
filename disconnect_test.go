@@ -125,7 +125,7 @@ func TestClientDisconnectWithWillDuringAWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client, _ := opened(t, Config{Version: V311}, accepted311)
 
-		require.NoError(t, client.transport.send(new(packet.PingReq)))
+		require.NoError(t, client.line.transport.send(new(packet.PingReq)))
 		synctest.Wait()
 		require.NoError(t, client.DisconnectWithWill(t.Context()))
 	})

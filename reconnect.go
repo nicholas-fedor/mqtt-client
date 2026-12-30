@@ -165,9 +165,9 @@ func (o *opener) pause(ctx context.Context, wait time.Duration) error {
 //   - ctx: bounds all attempts. It also ends with the client.
 //
 // Returns:
-//   - *handshake: the connection, which the broker has accepted.
+//   - *admission: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (o *opener) reach(ctx context.Context) (*handshake, error) {
+func (o *opener) reach(ctx context.Context) (*admission, error) {
 	for o.failures = 0; ; {
 		opened, failure := o.establish(ctx)
 		if failure == nil {
@@ -217,8 +217,8 @@ func (o *opener) retry(failure error) (time.Duration, bool) {
 //   - failure: why the last connection ended.
 //
 // Returns:
-//   - *transport: the connection. It is nil when the client has to stop.
-func (c *Client) reopen(failure error) *transport {
+//   - *line: the connection. It is nil when the client has to stop.
+func (c *Client) reopen(failure error) *line {
 	for c.life.Err() == nil {
 		wait, again := c.opener.retry(failure)
 		if !again {
@@ -249,13 +249,13 @@ func (c *Client) reopen(failure error) *transport {
 // run keeps the client connected until it stops.
 //
 // Parameters:
-//   - transport: the first connection, which is in use already.
-func (c *Client) run(transport *transport) {
+//   - line: the first connection, which is in use already.
+func (c *Client) run(line *line) {
 	defer c.rest()
 
-	for transport != nil {
+	for line != nil {
 		begin := time.Now()
-		reason := transport.run()
+		reason := line.transport.run()
 
 		c.lose(reason)
 
@@ -263,7 +263,7 @@ func (c *Client) run(transport *transport) {
 			c.opener.failures = 0
 		}
 
-		transport = c.reopen(reason)
+		line = c.reopen(reason)
 	}
 
 	// The application can have acknowledged messages since the last connection.

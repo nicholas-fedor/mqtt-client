@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/internal/wire"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -204,12 +203,14 @@ func TestConnectRefusedEarly(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				near, far := net.Pipe()
-				opening := &handshake{
-					stream: newStream(&deafConn{Conn: near}, V5, 0), connect: &packet.Connect{Version: V5}, writing: order.NewTurn(),
-				}
+				opening := newHandshake(&deafConn{Conn: near}, &packet.Connect{Version: V5}, 0, nil, newReasonError)
 
 				begin := time.Now()
-				result := start(func() error { return opening.run(t.Context(), pingReq) })
+				result := start(func() error {
+					_, err := opening.run(t.Context(), pingReq)
+
+					return err
+				})
 
 				if test.answer != nil {
 					wire.NewBroker(t, far).Send(test.answer)
@@ -276,7 +277,7 @@ func TestHandshakeClosed(t *testing.T) {
 		conn, err := network.Dial(t.Context(), "", "")
 		require.NoError(t, err)
 
-		opening := &handshake{stream: newStream(conn, V5, 0), writing: order.NewTurn()}
+		opening := newHandshake(conn, &packet.Connect{Version: V5}, 0, nil, newReasonError)
 		opening.close(normalEnd)
 		require.ErrorIs(t, opening.write(t.Context(), pingReq), net.ErrClosed)
 		require.NoError(t, <-result)

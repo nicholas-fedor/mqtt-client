@@ -96,7 +96,7 @@ func TestClientStartAfterClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		network := wire.NewNetwork(t)
 		client := clientFor(t, network, Config{})
-		opening := make(chan *handshake)
+		opening := make(chan *admission)
 
 		first, err := client.claim(t.Context())
 		require.NoError(t, err)

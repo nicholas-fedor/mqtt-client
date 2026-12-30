@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 
-	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
@@ -35,6 +34,16 @@ type opener struct {
 	portFits bool
 }
 
+// admission is a connection on which the broker has accepted the client.
+type admission struct {
+	// handshake is the handshake, which has succeeded.
+	handshake *handshake
+	// terms holds what the session has to know about the connection.
+	terms session.Terms
+	// info describes the connection.
+	info Connection
+}
+
 // errUnknownSession reports a session at the broker that the client knows nothing about.
 var errUnknownSession = errors.New("broker resumed a session that the client does not know")
 
@@ -54,7 +63,7 @@ func newOpener(config *Config, shared *session.Session, report func(failure erro
 	}
 
 	if config.Authenticator != nil {
-		opener.exchanger = &exchanger{authenticator: config.Authenticator, turn: order.NewTurn()}
+		opener.exchanger = newExchanger(config.Authenticator)
 	}
 
 	return opener
@@ -90,7 +99,7 @@ func (o *opener) discard(ctx context.Context) error {
 		return err
 	}
 
-	visit.leave()
+	visit.handshake.leave()
 
 	return nil
 }
@@ -101,10 +110,10 @@ func (o *opener) discard(ctx context.Context) error {
 //   - ctx: bounds the attempt too. It also ends with the client.
 //
 // Returns:
-//   - *handshake: the connection, which the broker has accepted.
+//   - *admission: the connection.
 //   - error: the reason why there is no connection, or nil. After the end of the context it wraps the
 //     cause of that end too.
-func (o *opener) establish(ctx context.Context) (*handshake, error) {
+func (o *opener) establish(ctx context.Context) (*admission, error) {
 	timeout := o.config.ConnectTimeout
 
 	ctx, stop := context.WithTimeoutCause(
@@ -136,35 +145,33 @@ func (o *opener) establish(ctx context.Context) (*handshake, error) {
 //   - connect: the CONNECT packet.
 //
 // Returns:
-//   - *handshake: the connection, which the broker has accepted.
+//   - *admission: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*handshake, error) {
+func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*admission, error) {
 	request, err := packet.Append(nil, connect.Version, connect)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // The error names the packet.
 	}
 
-	conn, err := o.config.dial(ctx)
+	conn, err := dial(ctx, o.config.Address, o.config.Dial, o.config.TLS)
 	if err != nil {
 		return nil, o.suspect("broker may not expect TLS", err)
 	}
 
-	opening := &handshake{
-		stream: newStream(conn, connect.Version, o.config.MaximumPacketSize), exchanger: o.exchanger, connect: connect,
-		info: Connection{}, writing: order.NewTurn(), requested: false, ended: false,
-	}
-
-	err = opening.run(ctx, request)
+	opening := newHandshake(conn, connect, o.config.MaximumPacketSize, o.exchanger, newReasonError)
+	answer, err := opening.run(ctx, request)
 
 	// A finished TLS handshake is an answer too. A TLS alert or another protocol does not prove the setting right.
-	o.portFits = o.portFits || o.config.TLS != nil || opening.stream.first != "" && !opening.stream.isForeign()
+	o.portFits = o.portFits || o.config.TLS != nil || opening.isAnswered()
 
 	if err == nil {
-		return opening, nil
+		info := newConnection(connect, answer)
+
+		return &admission{handshake: opening, terms: info.terms(connect, o.config), info: info}, nil
 	}
 
 	_, refused := errors.AsType[*ReasonError](err)
-	if opening.requested && !refused {
+	if opening.isRequested() && !refused {
 		// The broker can have accepted the client and made a new session, which it resumes the next time.
 		o.session.Doubt()
 	}
@@ -182,9 +189,9 @@ func (o *opener) greet(ctx context.Context, connect *packet.Connect) (*handshake
 //   - ctx: bounds the attempt.
 //
 // Returns:
-//   - *handshake: the connection.
+//   - *admission: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (o *opener) negotiate(ctx context.Context) (*handshake, error) {
+func (o *opener) negotiate(ctx context.Context) (*admission, error) {
 	credentials, err := o.config.Credentials(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("credentials: %w", err)
@@ -224,9 +231,9 @@ func (o *opener) negotiate(ctx context.Context) (*handshake, error) {
 //   - credentials: the user name and the password.
 //
 // Returns:
-//   - *handshake: the connection.
+//   - *admission: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (o *opener) open(ctx context.Context, version Version, credentials Credentials) (*handshake, error) {
+func (o *opener) open(ctx context.Context, version Version, credentials Credentials) (*admission, error) {
 	opened, err := o.shake(ctx, version, credentials)
 	if err == nil {
 		return opened, nil
@@ -241,7 +248,7 @@ func (o *opener) open(ctx context.Context, version Version, credentials Credenti
 		return nil, fmt.Errorf("discarding an unknown session: %w", err)
 	}
 
-	visit.leave()
+	visit.handshake.leave()
 
 	return o.shake(ctx, version, credentials)
 }
@@ -254,9 +261,9 @@ func (o *opener) open(ctx context.Context, version Version, credentials Credenti
 //   - credentials: the user name and the password.
 //
 // Returns:
-//   - *handshake: the connection.
+//   - *admission: the connection.
 //   - error: the reason why there is no connection, or nil.
-func (o *opener) shake(ctx context.Context, version Version, credentials Credentials) (*handshake, error) {
+func (o *opener) shake(ctx context.Context, version Version, credentials Credentials) (*admission, error) {
 	connect := o.config.connect(version, o.clientID, credentials)
 
 	o.clientID = connect.ClientID
@@ -280,7 +287,7 @@ func (o *opener) shake(ctx context.Context, version Version, credentials Credent
 	}
 
 	if opened.info.SessionPresent && !o.canResume() {
-		opened.leave()
+		opened.handshake.leave()
 
 		return nil, errUnknownSession
 	}

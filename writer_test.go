@@ -20,8 +20,10 @@ import (
 func deafen(t *testing.T, client *Client) {
 	t.Helper()
 
-	transport, err := client.current()
+	line, err := client.current()
 	require.NoError(t, err)
+
+	transport := line.transport
 
 	synctest.Wait()
 
@@ -37,7 +39,7 @@ func breakWrite(t *testing.T, client *Client) {
 	t.Helper()
 
 	deafen(t, client)
-	require.NoError(t, client.transport.send(new(packet.PingReq)))
+	require.NoError(t, client.line.transport.send(new(packet.PingReq)))
 	synctest.Wait()
 }
 
@@ -202,7 +204,7 @@ func TestTransportWriteFailsForCalls(t *testing.T) {
 		assert.False(t, connected)
 		require.EqualError(t, client.Reauthenticate(t.Context()), "connection lost: stub")
 		assert.Empty(t, authenticator.calls)
-		require.EqualError(t, client.transport.send(new(packet.PingReq)), "connection lost: stub")
+		require.EqualError(t, client.line.transport.send(new(packet.PingReq)), "connection lost: stub")
 
 		result := start(func() error { return client.Connect(t.Context()) })
 
