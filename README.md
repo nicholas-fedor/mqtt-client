@@ -198,7 +198,8 @@ These errors report the rest. Check for them with `errors.Is`.
 | `ErrExpired` | The message expired before it was sent |
 | `ErrClosed` | The client was disconnected, or has stopped |
 | `ErrUnsupported` | The broker or its protocol version does not support what the call asks for |
-| `ErrTooLarge` | The packet is larger than the broker accepts |
+| `ErrRequestTooLarge` | The message or the request is larger than the broker accepts |
+| `ErrTooLarge` | The same, or a packet of the broker was larger than `MaximumPacketSize` |
 
 Some errors have no call to return to. `OnError` receives them:
 

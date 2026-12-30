@@ -183,7 +183,7 @@ func (o *outbox) send(dst []byte, now time.Time) []byte {
 	for message := o.next(); message != nil && len(dst) < batchSize; message = o.next() {
 		extended, err := o.write(dst, message, now)
 		if err != nil {
-			o.giveUp(message, err)
+			o.giveUp(message, RequestError(err))
 
 			continue
 		}

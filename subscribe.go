@@ -58,7 +58,7 @@ func (c *Client) Subscribe(ctx context.Context, subscriptions ...Subscription) (
 	for _, subscribe := range packets {
 		err := c.config.check(subscribe)
 		if err != nil {
-			return nil, err
+			return nil, session.RequestError(err) //nolint:wrapcheck // The error names the packet.
 		}
 	}
 
@@ -82,7 +82,7 @@ func (c *Client) Unsubscribe(ctx context.Context, filters ...string) ([]Result, 
 
 	err := c.config.check(unsubscribe)
 	if err != nil {
-		return nil, err
+		return nil, session.RequestError(err) //nolint:wrapcheck // The error names the packet.
 	}
 
 	return c.request(ctx, func() []*session.Request { return c.session.Unsubscribe(unsubscribe) })

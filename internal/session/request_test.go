@@ -97,7 +97,7 @@ func TestRequestRefused(t *testing.T) {
 			func(terms *Terms) { terms.Version, terms.Identifiers = packet.V311, false }, "identifier in 3.1.1",
 		},
 		{
-			subscribeTo(0, "a long topic filter"), packet.ErrTooLarge,
+			subscribeTo(0, "a long topic filter"), ErrRequestTooLarge,
 			func(terms *Terms) { terms.MaximumPacketSize = 16 }, "size",
 		},
 	}

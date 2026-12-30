@@ -95,7 +95,7 @@ func TestSendRefused(t *testing.T) {
 			described, packet.ErrUnsupported, func(terms *Terms) { terms.Version = packet.V311 }, "property in 3.1.1",
 		},
 		{
-			message(strings.Repeat("a", 50), packet.AtLeastOnce, 0), packet.ErrTooLarge,
+			message(strings.Repeat("a", 50), packet.AtLeastOnce, 0), ErrRequestTooLarge,
 			func(terms *Terms) { terms.MaximumPacketSize = 50 }, "size [MQTT-3.2.2-15]",
 		},
 	}
@@ -200,6 +200,6 @@ func TestSendUnstorable(t *testing.T) {
 
 	large := rig.queue(publish)
 	rig.expect()
-	assertFailed(t, large, packet.ErrTooLarge)
+	assertFailed(t, large, ErrRequestTooLarge)
 	assert.Zero(t, rig.outbox.identifiers.count)
 }

@@ -218,7 +218,7 @@ func (r *requests) send(dst []byte) []byte {
 
 		extended, err := r.write(dst, request)
 		if err != nil {
-			r.fail(request, err)
+			r.fail(request, RequestError(err))
 
 			continue
 		}

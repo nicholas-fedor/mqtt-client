@@ -362,5 +362,6 @@ func TestTransportEndsWithTheSession(t *testing.T) {
 		broker.ExpectClose()
 		<-client.Done()
 		require.ErrorIs(t, client.Err(), ErrTooLarge)
+		require.NotErrorIs(t, client.Err(), ErrRequestTooLarge)
 	})
 }
