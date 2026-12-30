@@ -1,7 +1,7 @@
 // Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
-package filestore
+package journal
 
 import (
 	"crypto/rand"
@@ -10,20 +10,21 @@ import (
 	"fmt"
 	"hash/crc32"
 	"maps"
+	"math"
 	"slices"
 )
 
-// seed is what the checksums of a journal start from. It comes from the salt.
-type seed uint32
+// Seed is what the checksums of a journal start from. It comes from the salt.
+type Seed uint32
 
-// state is what a journal holds.
-type state struct {
-	// records holds the records. They share memory with the journal.
-	records map[string][]byte
-	// size is the size of the intact part. What follows it is a change that was not written in full.
-	size int
-	// seed is the seed of the checksums.
-	seed seed
+// State is what a journal holds.
+type State struct {
+	// Records holds the records. They share memory with the journal.
+	Records map[string][]byte
+	// Size is the size of the intact part. What follows it is a change that was not written in full.
+	Size int
+	// Seed is the seed of the checksums.
+	Seed Seed
 }
 
 // A journal starts with its magic, a random salt and the checksum of the salt. Frames follow, one for each
@@ -46,8 +47,8 @@ const (
 	saltSize = 8
 	// lengthSize is the size of the length and of each checksum.
 	lengthSize = 4
-	// journalHeader is the size of what comes before the frames.
-	journalHeader = len(magic) + saltSize + lengthSize
+	// fileHeader is the size of what comes before the frames.
+	fileHeader = len(magic) + saltSize + lengthSize
 	// frameHeader is the size of what comes before the body.
 	frameHeader = 3 * lengthSize
 	// opSave writes a record.
@@ -56,11 +57,111 @@ const (
 	opRemove = 2
 )
 
-// ErrCorrupt reports a file that is damaged or that this package did not write.
+// ErrCorrupt reports a journal that is damaged or that this package did not write.
 var ErrCorrupt = errors.New("session file is corrupt")
 
 // castagnoli is the table of the checksums.
 var castagnoli = crc32.MakeTable(crc32.Castagnoli) //nolint:gochecknoglobals // It never changes.
+
+// Fits reports whether a change fits in a frame, which has room for less than 4 GiB.
+//
+// Parameters:
+//   - save: the records to write.
+//   - remove: the keys of the records to delete.
+//
+// Returns:
+//   - bool: true when it does.
+func Fits(save map[string][]byte, remove []string) bool {
+	return frameSize(save, remove) <= math.MaxUint32
+}
+
+// New returns a journal that holds records and nothing else.
+//
+// Parameters:
+//   - records: the records, or nil for none. Each one fits in a frame.
+//
+// Returns:
+//   - []byte: the journal.
+//   - Seed: the seed of its checksums.
+func New(records map[string][]byte) ([]byte, Seed) {
+	// Each record has a frame of its own, so the size of a frame is no limit for the session.
+	size := int64(fileHeader+len(records)*frameHeader) + frameSize(records, nil)
+	journal := append(make([]byte, 0, size), magic...)
+
+	journal = append(journal, make([]byte, saltSize)...)
+
+	salt := journal[len(magic):]
+
+	_, _ = rand.Read(salt)
+
+	seed := newSeed(salt)
+
+	journal = binary.BigEndian.AppendUint32(journal, uint32(seed))
+
+	for key, value := range records {
+		journal = seed.Append(journal, map[string][]byte{key: value}, nil)
+	}
+
+	return journal, seed
+}
+
+// Read returns the records at the end of a journal.
+//
+// Parameters:
+//   - journal: the journal.
+//
+// Returns:
+//   - *State: the state.
+//   - error: an [ErrCorrupt], or nil.
+func Read(journal []byte) (*State, error) {
+	const checksumAt = fileHeader - lengthSize
+
+	if len(journal) < fileHeader || string(journal[:len(magic)]) != magic {
+		return nil, fmt.Errorf("%w: it does not start like one", ErrCorrupt)
+	}
+
+	seed := newSeed(journal[len(magic):checksumAt])
+	if binary.BigEndian.Uint32(journal[checksumAt:]) != uint32(seed) {
+		return nil, fmt.Errorf("%w at its salt", ErrCorrupt)
+	}
+
+	state := &State{Records: map[string][]byte{}, Size: fileHeader, Seed: seed}
+
+	for state.Size < len(journal) {
+		rest := journal[state.Size:]
+
+		body, size, ok := state.Seed.nextFrame(rest)
+		if !ok {
+			// Each change is on the disk before the next one starts, so only the last one can be incomplete.
+			if state.Seed.hasFrame(rest) {
+				return nil, fmt.Errorf("%w at byte %d", ErrCorrupt, state.Size)
+			}
+
+			break
+		}
+
+		err := replayBody(state.Records, body)
+		if err != nil {
+			return nil, fmt.Errorf("%w at byte %d", err, state.Size)
+		}
+
+		state.Size += size
+	}
+
+	return state, nil
+}
+
+// RecordSize returns the most bytes that a record takes in a journal.
+//
+// Parameters:
+//   - key: the key.
+//   - value: the content.
+//
+// Returns:
+//   - int64: the number of bytes.
+func RecordSize(key string, value []byte) int64 {
+	return int64(1 + 2*binary.MaxVarintLen64 + len(key) + len(value))
+}
 
 // appendBytes adds bytes with their length in front.
 //
@@ -88,30 +189,14 @@ func frameSize(save map[string][]byte, remove []string) int64 {
 	size := int64(frameHeader)
 
 	for key, value := range save {
-		size += recordSize(key, value)
+		size += RecordSize(key, value)
 	}
 
 	for _, key := range remove {
-		size += recordSize(key, nil)
+		size += RecordSize(key, nil)
 	}
 
 	return size
-}
-
-// newJournal returns a journal without a change.
-//
-// Returns:
-//   - []byte: the journal.
-//   - seed: the seed of its checksums.
-func newJournal() ([]byte, seed) {
-	journal := append([]byte(magic), make([]byte, saltSize)...)
-	salt := journal[len(magic):]
-
-	_, _ = rand.Read(salt)
-
-	sum := newSeed(salt)
-
-	return binary.BigEndian.AppendUint32(journal, uint32(sum)), sum
 }
 
 // newSeed returns the seed for a salt.
@@ -120,67 +205,9 @@ func newJournal() ([]byte, seed) {
 //   - salt: the salt.
 //
 // Returns:
-//   - seed: the seed.
-func newSeed(salt []byte) seed {
-	return seed(crc32.Checksum(salt, castagnoli))
-}
-
-// recordSize returns the most bytes that a record takes in a journal.
-//
-// Parameters:
-//   - key: the key.
-//   - value: the content.
-//
-// Returns:
-//   - int64: the number of bytes.
-func recordSize(key string, value []byte) int64 {
-	return int64(1 + 2*binary.MaxVarintLen64 + len(key) + len(value))
-}
-
-// replay returns the records at the end of a journal.
-//
-// Parameters:
-//   - journal: the journal.
-//
-// Returns:
-//   - *state: the state.
-//   - error: an [ErrCorrupt], or nil.
-func replay(journal []byte) (*state, error) {
-	const checksumAt = journalHeader - lengthSize
-
-	if len(journal) < journalHeader || string(journal[:len(magic)]) != magic {
-		return nil, fmt.Errorf("%w: it does not start like one", ErrCorrupt)
-	}
-
-	sum := newSeed(journal[len(magic):checksumAt])
-	if binary.BigEndian.Uint32(journal[checksumAt:]) != uint32(sum) {
-		return nil, fmt.Errorf("%w at its salt", ErrCorrupt)
-	}
-
-	state := &state{records: map[string][]byte{}, size: journalHeader, seed: sum}
-
-	for state.size < len(journal) {
-		rest := journal[state.size:]
-
-		body, size, ok := state.seed.nextFrame(rest)
-		if !ok {
-			// Each change is on the disk before the next one starts, so only the last one can be incomplete.
-			if state.seed.hasFrame(rest) {
-				return nil, fmt.Errorf("%w at byte %d", ErrCorrupt, state.size)
-			}
-
-			break
-		}
-
-		err := replayBody(state.records, body)
-		if err != nil {
-			return nil, fmt.Errorf("%w at byte %d", err, state.size)
-		}
-
-		state.size += size
-	}
-
-	return state, nil
+//   - Seed: the seed.
+func newSeed(salt []byte) Seed {
+	return Seed(crc32.Checksum(salt, castagnoli))
 }
 
 // replayBody applies the operations of a frame.
@@ -241,16 +268,16 @@ func splitBytes(data []byte) ([]byte, int, bool) {
 	return data[size:end:end], end, true
 }
 
-// appendFrame adds the frame of a change to a journal.
+// Append adds the frame of a change to a journal.
 //
 // Parameters:
 //   - journal: the journal so far, or nil.
 //   - save: the records to write.
-//   - remove: the keys of the records to delete.
+//   - remove: the keys of the records to delete. The change has to fit, as [Fits] reports.
 //
 // Returns:
 //   - []byte: the journal.
-func (s seed) appendFrame(journal []byte, save map[string][]byte, remove []string) []byte {
+func (s Seed) Append(journal []byte, save map[string][]byte, remove []string) []byte {
 	start := len(journal)
 
 	journal = slices.Grow(journal, int(frameSize(save, remove)))
@@ -268,7 +295,7 @@ func (s seed) appendFrame(journal []byte, save map[string][]byte, remove []strin
 	}
 
 	header, body := journal[start:start+frameHeader], journal[start+frameHeader:]
-	binary.BigEndian.PutUint32(header, uint32(len(body))) //nolint:gosec // The store has checked the size.
+	binary.BigEndian.PutUint32(header, uint32(len(body))) //nolint:gosec // The change fits.
 	binary.BigEndian.PutUint32(header[lengthSize:], s.checksum(header[:lengthSize]))
 	binary.BigEndian.PutUint32(header[2*lengthSize:], s.checksum(body))
 
@@ -282,7 +309,7 @@ func (s seed) appendFrame(journal []byte, save map[string][]byte, remove []strin
 //
 // Returns:
 //   - uint32: the checksum.
-func (s seed) checksum(data []byte) uint32 {
+func (s Seed) checksum(data []byte) uint32 {
 	return crc32.Update(uint32(s), castagnoli, data)
 }
 
@@ -293,7 +320,7 @@ func (s seed) checksum(data []byte) uint32 {
 //
 // Returns:
 //   - bool: true when there is one.
-func (s seed) hasFrame(data []byte) bool {
+func (s Seed) hasFrame(data []byte) bool {
 	for start := range data {
 		_, _, ok := s.nextFrame(data[start:])
 		if ok {
@@ -313,7 +340,7 @@ func (s seed) hasFrame(data []byte) bool {
 //   - []byte: the body of the frame.
 //   - int: the size of the frame.
 //   - bool: false when the data does not start with an intact frame.
-func (s seed) nextFrame(data []byte) ([]byte, int, bool) {
+func (s Seed) nextFrame(data []byte) ([]byte, int, bool) {
 	if len(data) < frameHeader || binary.BigEndian.Uint32(data[lengthSize:]) != s.checksum(data[:lengthSize]) {
 		return nil, 0, false
 	}
