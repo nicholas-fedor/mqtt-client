@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/nicholas-fedor/mqtt-client/internal/inbox"
 	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/internal/order"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
@@ -34,8 +35,8 @@ type Client struct {
 	opener *opener
 	// session holds what the client and the broker exchange.
 	session *session.Session
-	// consumer passes the messages of the broker to the handler.
-	consumer *consumer
+	// inbox passes the messages of the broker to the handler.
+	inbox *inbox.Queue
 	// line is the connection in use, or nil.
 	line *line
 	// changed tells the calls that wait that a connection has begun or ended, or that nobody is busy.
@@ -86,7 +87,7 @@ func New(config Config) (*Client, error) { //nolint:gocritic // The client keeps
 	stopped, settle := context.WithCancelCause(context.Background())
 	client := &Client{
 		life: life, finish: finish, stopped: stopped, settle: settle, config: &config, opener: nil, session: nil,
-		consumer: nil, line: nil, changed: nil, hooks: order.NewSequence(func(call func()) { call() }), ending: 0,
+		inbox: nil, line: nil, changed: nil, hooks: order.NewSequence(func(call func()) { call() }), ending: 0,
 		mu: sync.Mutex{}, busy: false,
 	}
 
@@ -94,7 +95,17 @@ func New(config Config) (*Client, error) { //nolint:gocritic // The client keeps
 	client.session = session.New(
 		session.Hooks{Refusal: newReasonError, Report: client.report}, config.MaximumQueueSize, config.Store,
 	)
-	client.consumer = newConsumer(life, stopped, &config, client.session, client.report)
+
+	var handle func(publish *packet.Publish, received *session.Delivery)
+
+	if config.Handler != nil {
+		handle = client.deliver
+	}
+
+	client.inbox = inbox.NewQueue(inbox.Config{
+		Life: life, Session: client.session, Handle: handle, Report: client.report,
+		MaximumSize: config.MaximumQueueSize, ManualAck: config.ManualAck,
+	})
 	client.opener = newOpener(&config, client.session, client.report)
 
 	stored, err := config.load(client.session)
@@ -350,7 +361,7 @@ func (c *Client) rest() {
 //   - *line: the connection. The caller has to run its transport.
 func (c *Client) use(opened *admission) *line {
 	transport := link.NewTransport(opened.handshake, link.Config{
-		Session: c.session, Receive: c.consumer.receive, Terms: opened.terms, KeepAlive: opened.info.KeepAlive,
+		Session: c.session, Receive: c.inbox.Receive, Terms: opened.terms, KeepAlive: opened.info.KeepAlive,
 		PingTimeout: c.config.PingTimeout,
 	})
 	line := &line{transport: transport, info: opened.info}

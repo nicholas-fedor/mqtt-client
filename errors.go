@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
+	"github.com/nicholas-fedor/mqtt-client/internal/inbox"
 	"github.com/nicholas-fedor/mqtt-client/internal/link"
 	"github.com/nicholas-fedor/mqtt-client/internal/session"
 	"github.com/nicholas-fedor/mqtt-client/packet"
@@ -47,7 +48,7 @@ var (
 	ErrExpired = session.ErrExpired
 	// ErrDropped reports a received message that nobody handled. Only [Config.OnError] gets it, and not for
 	// each message. [Client.Dropped] counts them.
-	ErrDropped = errors.New("message dropped")
+	ErrDropped = inbox.ErrDropped
 	// ErrUnsupported reports something that the broker or the version of the connection does not have.
 	ErrUnsupported = packet.ErrUnsupported
 	// ErrTooLarge reports a packet above the size limit of its receiver.

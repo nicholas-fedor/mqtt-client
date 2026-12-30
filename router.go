@@ -5,6 +5,7 @@ package mqtt
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,9 @@ type route struct {
 
 // usualTakers is how many functions a message rarely exceeds.
 const usualTakers = 4
+
+// errNoRoute reports a message that no function takes.
+var errNoRoute = errors.New("no topic filter of the router matches")
 
 // Handle adds a function. It takes the place of an earlier one for the same topic filter.
 //
@@ -81,8 +85,8 @@ func (r *Router) Receive(ctx context.Context, delivery *Delivery) {
 
 	// A function can be another router, so only the last one to find nobody knows that there is nobody.
 	left := atomic.AddInt32(&delivery.takers, int32(len(takers)-1)) //nolint:gosec // It is a small number.
-	if left == 0 && delivery.consumer != nil {
-		delivery.consumer.drop(delivery, errNoRoute)
+	if left == 0 && delivery.client != nil {
+		delivery.client.inbox.Drop(delivery.Topic, delivery.received, errNoRoute)
 	}
 
 	for _, take := range takers {
