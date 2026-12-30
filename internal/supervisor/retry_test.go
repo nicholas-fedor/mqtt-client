@@ -15,14 +15,14 @@ import (
 	"github.com/nicholas-fedor/mqtt-client/packet"
 )
 
-// permanentError is an error of a dial function that says that another attempt is of no use.
-type permanentError struct{}
+// permanentError is an error of a dial function that says whether another attempt is of no use.
+type permanentError bool
 
 // Error describes the error.
 func (permanentError) Error() string { return "permanent" }
 
-// Permanent reports that the error is permanent.
-func (permanentError) Permanent() bool { return true }
+// Permanent reports whether the error is permanent.
+func (p permanentError) Permanent() bool { return bool(p) }
 
 // lost returns the reason for the end of a connection that a packet of the broker ended.
 func lost(kind packet.Type, code packet.ReasonCode) error {
@@ -64,9 +64,33 @@ func TestIsTemporary(t *testing.T) {
 	}
 
 	assert.True(t, IsTemporary(fmt.Errorf("attempt: %w", &link.NetworkError{Err: errStub}), inspect))
-	assert.False(t, IsTemporary(&link.NetworkError{Err: permanentError{}}, inspect))
+	assert.False(t, IsTemporary(&link.NetworkError{Err: permanentError(true)}, inspect))
 	assert.False(t, IsTemporary(errStub, inspect))
 	assert.False(t, IsTemporary(nil, inspect))
+}
+
+// TestIsTemporaryAfterARefusedDial proves that a dial error with a method Permanent decides itself, also when it holds a
+// refusal by another broker. The reason code counts for one without the method.
+func TestIsTemporaryAfterARefusedDial(t *testing.T) {
+	t.Parallel()
+
+	busy := &refusal{kind: packet.TypeConnAck, code: packet.ServerBusy}
+	refused := &refusal{kind: packet.TypeConnAck, code: packet.NotAuthorized}
+
+	for name, test := range map[string]struct {
+		dial error
+		want bool
+	}{
+		"busy":                    {busy, true},
+		"busy and permanent":      {fmt.Errorf("%w: %w", permanentError(true), busy), false},
+		"refused":                 {refused, false},
+		"refused and can go away": {fmt.Errorf("%w: %w", permanentError(false), refused), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, test.want, IsTemporary(&link.NetworkError{Err: test.dial}, inspect))
+		})
+	}
 }
 
 // TestIsTemporaryAfterALoss proves that a lost connection can come back whatever the broker said, unless another client
@@ -104,7 +128,7 @@ func TestIsTemporaryAfterALossElsewhere(t *testing.T) {
 		want    bool
 	}{
 		"dial error":           {&link.NetworkError{Err: link.ErrConnectionLost}, true},
-		"permanent dial error": {&link.NetworkError{Err: fmt.Errorf("%w: %w", permanentError{}, refused)}, false},
+		"permanent dial error": {&link.NetworkError{Err: fmt.Errorf("%w: %w", permanentError(true), refused)}, false},
 		"refused dial":         {&link.NetworkError{Err: refused}, false},
 		"credentials":          {refused, false},
 		"attempt inside":       {&link.LostError{Err: &attemptError{err: refused}}, false},
@@ -116,12 +140,30 @@ func TestIsTemporaryAfterALossElsewhere(t *testing.T) {
 	}
 }
 
-// TestIsTakeover proves that only a DISCONNECT packet tells of another client.
+// TestIsTakeover proves that only a DISCONNECT packet on the client's own connection tells of a takeover.
 func TestIsTakeover(t *testing.T) {
 	t.Parallel()
 
-	assert.True(t, isTakeover(lost(packet.TypeDisconnect, packet.SessionTakenOver), inspect))
-	assert.False(t, isTakeover(lost(packet.TypeConnAck, packet.SessionTakenOver), inspect))
-	assert.False(t, isTakeover(lost(packet.TypeDisconnect, packet.ServerBusy), inspect))
-	assert.False(t, isTakeover(errStub, inspect))
+	taken := lost(packet.TypeDisconnect, packet.SessionTakenOver)
+
+	for name, test := range map[string]struct {
+		reason error
+		want   bool
+	}{
+		"taken over": {fmt.Errorf("stopped: %w", taken), true},
+		"taken over, as an application says it": {
+			fmt.Errorf("%w: %w", link.ErrConnectionLost, &refusal{packet.TypeDisconnect, packet.SessionTakenOver}), true,
+		},
+		"another packet":                   {lost(packet.TypeConnAck, packet.SessionTakenOver), false},
+		"another code":                     {lost(packet.TypeDisconnect, packet.ServerBusy), false},
+		"no loss":                          {errStub, false},
+		"loss of another client":           {&link.LostError{Err: fmt.Errorf("read: %w", taken)}, false},
+		"failed attempt of another client": {&link.LostError{Err: &attemptError{err: taken}}, false},
+		"attempt":                          {&attemptError{err: taken}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, test.want, isTakeover(test.reason, inspect))
+		})
+	}
 }

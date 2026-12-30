@@ -116,7 +116,7 @@ func TestOpenerReopen(t *testing.T) {
 func TestOpenerReopenStops(t *testing.T) {
 	t.Parallel()
 
-	takeover := &refusal{kind: packet.TypeDisconnect, code: packet.SessionTakenOver}
+	takeover := lost(packet.TypeDisconnect, packet.SessionTakenOver)
 	stops := func(int, error) (time.Duration, bool) { return 0, false }
 
 	for name, test := range map[string]struct {

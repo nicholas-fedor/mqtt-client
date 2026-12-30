@@ -118,40 +118,48 @@ func TestSupervisorStops(t *testing.T) {
 	})
 }
 
-// TestSupervisorLosesABorrowedConnection proves that a lost connection is temporary when it runs through another client
-// whose own attempt to connect has failed for good.
+// TestSupervisorLosesABorrowedConnection proves that a lost connection is temporary when it runs through another client,
+// whatever has happened to that one. The client asks its retry policy, also after a takeover of the other client.
 func TestSupervisorLosesABorrowedConnection(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		var asked []error
 
-		failure := &attemptError{err: lost(packet.TypeDisconnect, packet.NotAuthorized)}
-		require.False(t, IsTemporary(failure, inspect))
+	for name, failure := range map[string]error{
+		"failed attempt": &attemptError{err: lost(packet.TypeDisconnect, packet.NotAuthorized)},
+		"taken over":     lost(packet.TypeDisconnect, packet.SessionTakenOver),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var asked []error
 
-		client := newClient(t, Config{Retry: func(_ int, err error) (time.Duration, bool) {
-			asked = append(asked, err)
+				require.False(t, IsTemporary(failure, inspect))
 
-			return 0, false
-		}})
-		client.rig.config.Dial = func(ctx context.Context, protocol, address string) (net.Conn, error) {
-			conn, err := client.rig.network.Dial(ctx, protocol, address)
-			if err != nil {
-				return nil, err
-			}
+				client := newClient(t, Config{Retry: func(_ int, err error) (time.Duration, bool) {
+					asked = append(asked, err)
 
-			return &brokenConn{Conn: conn, failure: failure}, nil
-		}
+					return 0, false
+				}})
+				client.rig.config.Dial = func(ctx context.Context, protocol, address string) (net.Conn, error) {
+					conn, err := client.rig.network.Dial(ctx, protocol, address)
+					if err != nil {
+						return nil, err
+					}
 
-		result := start(func() error { return client.Connect(t.Context()) })
-		broker := client.rig.answer(connect(packet.V5, "c"), accepted)
-		require.NoError(t, <-result)
+					return &brokenConn{Conn: conn, failure: failure}, nil
+				}
 
-		broker.Close()
-		<-client.Stopped().Done()
-		require.Len(t, asked, 1)
-		require.ErrorIs(t, asked[0], failure)
-		assert.True(t, IsTemporary(asked[0], inspect))
-	})
+				result := start(func() error { return client.Connect(t.Context()) })
+				broker := client.rig.answer(connect(packet.V5, "c"), accepted)
+				require.NoError(t, <-result)
+
+				broker.Close()
+				<-client.Stopped().Done()
+				require.Len(t, asked, 1)
+				require.ErrorIs(t, asked[0], failure)
+				assert.True(t, IsTemporary(asked[0], inspect))
+			})
+		})
+	}
 }
 
 // TestSupervisorUseAfterClose proves that a connection that opens after Disconnect ends in good order, so that the

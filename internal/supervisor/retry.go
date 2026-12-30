@@ -76,11 +76,12 @@ func IsTemporary(failure error, inspect Inspect) bool {
 		return !isTakeover(failure, inspect)
 	}
 
+	network, unreached := errors.AsType[*link.NetworkError](failure)
 	_, code, refused := inspect(failure)
-	if !refused {
-		network, ok := errors.AsType[*link.NetworkError](failure)
 
-		return ok && !network.IsFinal()
+	// The error of a dial function can hold a refusal by another broker. Its method Permanent goes first.
+	if !refused || unreached && network.Decides() {
+		return unreached && !network.IsFinal()
 	}
 
 	switch code {
@@ -117,8 +118,19 @@ func isLoss(failure error) bool {
 //   - inspect: tells a refusal by the broker from other errors.
 //
 // Returns:
-//   - bool: true when it has. The two would throw each other off in turn if this one came back.
+//   - bool: true when it has. The two would throw each other off in turn if this one came back. The takeover of another
+//     client, over which this one connects or gets its credentials, is none.
 func isTakeover(reason error, inspect Inspect) bool {
+	if !isLoss(reason) {
+		return false
+	}
+
+	// A lost connection inside the loss is that of another client.
+	loss, ok := errors.AsType[*link.LostError](reason)
+	if ok && errors.Is(loss.Err, link.ErrConnectionLost) {
+		return false
+	}
+
 	kind, code, refused := inspect(reason)
 
 	return refused && kind == packet.TypeDisconnect && code == packet.SessionTakenOver

@@ -78,6 +78,16 @@ func (l *LostError) Unwrap() []error {
 	return []error{ErrConnectionLost, l.Err}
 }
 
+// Decides reports whether the error of the dial function says itself if another attempt is of any use.
+//
+// Returns:
+//   - bool: whether it has a method Permanent.
+func (n *NetworkError) Decides() bool {
+	_, ok := errors.AsType[permanentError](n.Err)
+
+	return ok
+}
+
 // Error describes the error.
 //
 // Returns:

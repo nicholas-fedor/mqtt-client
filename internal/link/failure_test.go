@@ -39,21 +39,23 @@ func TestNetworkErrorIsFinal(t *testing.T) {
 	noTLS := tls.RecordHeaderError{Msg: "not TLS"}
 
 	for name, test := range map[string]struct {
-		err  error
-		want bool
+		err     error
+		want    bool
+		decides bool
 	}{
-		"no answer":                    {errNoAnswer, false},
-		"can pass":                     {stubError(false), false},
-		"permanent":                    {fmt.Errorf("dial: %w", stubError(true)), true},
-		"can pass in spite of its TLS": {errors.Join(stubError(false), noTLS), false},
-		"certificate":                  {&tls.CertificateVerificationError{Err: errStub}, true},
-		"not TLS":                      {noTLS, true},
+		"no answer":                    {errNoAnswer, false, false},
+		"can pass":                     {stubError(false), false, true},
+		"permanent":                    {fmt.Errorf("dial: %w", stubError(true)), true, true},
+		"can pass in spite of its TLS": {errors.Join(stubError(false), noTLS), false, true},
+		"certificate":                  {&tls.CertificateVerificationError{Err: errStub}, true, false},
+		"not TLS":                      {noTLS, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			failure := &NetworkError{Err: test.err}
 			assert.Equal(t, test.want, failure.IsFinal())
+			assert.Equal(t, test.decides, failure.Decides())
 			assert.ErrorIs(t, failure, test.err)
 		})
 	}
