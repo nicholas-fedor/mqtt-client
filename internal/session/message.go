@@ -4,8 +4,10 @@
 package session
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nicholas-fedor/mqtt-client/internal/errtext"
@@ -22,8 +24,8 @@ type Message struct {
 	previous, next *Message
 	// outcome holds what is known of the outcome. It is final when done is closed.
 	outcome Outcome
-	// publish is the message without a packet identifier. Nobody changes it. After the PUBREC packet only
-	// the topic is left, and once the outcome is known it is empty.
+	// publish is the message without a packet identifier. It can share memory with the caller until the message is
+	// abandoned. After the PUBREC packet only the topic is left, and once the outcome is known it is empty.
 	publish packet.Publish
 	// size is the memory that the message takes in the queue.
 	size int
@@ -127,6 +129,21 @@ func (m *Message) Done() <-chan struct{} {
 //   - Outcome: the outcome.
 func (m *Message) Outcome() Outcome {
 	return m.outcome
+}
+
+// detach gives the message memory of its own.
+func (m *Message) detach() {
+	m.publish.Payload = bytes.Clone(m.publish.Payload)
+
+	if m.publish.Properties == nil {
+		return
+	}
+
+	properties := *m.publish.Properties
+
+	properties.CorrelationData = bytes.Clone(properties.CorrelationData)
+	properties.UserProperties = slices.Clone(properties.UserProperties)
+	m.publish.Properties = &properties
 }
 
 // failure describes why the message was not delivered.

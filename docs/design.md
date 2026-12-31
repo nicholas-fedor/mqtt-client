@@ -34,6 +34,7 @@ This document explains how the client is built and why.
 - [Publishing](#publishing)
   - [Mistakes and Refusals](#mistakes-and-refusals)
   - [One Queue](#one-queue)
+  - [Whose Memory a Message Has](#whose-memory-a-message-has)
   - [How Many Messages Are Under Way](#how-many-messages-are-under-way)
   - [When a Call Gives Up](#when-a-call-gives-up)
 - [Receiving](#receiving)
@@ -277,6 +278,10 @@ A message with a mistake, such as a wildcard in its topic, fails in the call. It
 ### One Queue
 
 All messages go through one queue, also those at QoS 0. The queue has a limit in bytes, because the number of messages says little about their memory. When it is full, the next call waits for room. The calls get their turn in the order in which they came, so a small message does not overtake a large one that waits. An empty queue takes a message of any size.
+
+### Whose Memory a Message Has
+
+`Publish` waits for the outcome, so the message in the queue uses the memory of the caller. The client copies it only when the call gives up on a message that was sent, because that one may have to be sent again. `PublishAsync` returns before the message is sent. It copies the message first.
 
 ### How Many Messages Are Under Way
 

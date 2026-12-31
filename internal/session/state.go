@@ -248,7 +248,7 @@ func (s *state) next(dst []byte, now time.Time) ([]byte, changes, error) {
 // publish puts a message at the end of the queue.
 //
 // Parameters:
-//   - publish: the message. The session keeps it and nobody can change it from now on.
+//   - publish: the message. The session keeps what it points to.
 //   - now: the time.
 //
 // Returns:

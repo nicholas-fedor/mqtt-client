@@ -111,3 +111,45 @@ func TestMessageExpiry(t *testing.T) {
 	assert.Zero(t, *publish.Properties.MessageExpiryInterval)
 	assert.False(t, isDone(sent.Done()))
 }
+
+// TestMessageDetach proves that a message then shares no memory with the caller.
+func TestMessageDetach(t *testing.T) {
+	t.Parallel()
+
+	// Each case has the properties of a message, or nil for none.
+	tests := []struct {
+		properties *packet.Properties
+		name       string
+	}{
+		{nil, "payload"},
+		{
+			&packet.Properties{
+				CorrelationData: []byte("c"), UserProperties: []packet.UserProperty{{Key: "k", Value: "v"}},
+			}, "payload and properties",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			publish := packet.Publish{Properties: test.properties, Topic: "t", Payload: []byte("p")}
+			message := &Message{publish: publish}
+			message.detach()
+			assert.Equal(t, publish, message.publish)
+
+			publish.Payload[0] = 'x'
+
+			assert.Equal(t, "p", string(message.publish.Payload))
+
+			if test.properties == nil {
+				return
+			}
+
+			test.properties.CorrelationData[0], test.properties.UserProperties[0].Key = 'x', "x"
+
+			assert.Equal(t, "c", string(message.publish.Properties.CorrelationData))
+			assert.Equal(t, "k", message.publish.Properties.UserProperties[0].Key)
+		})
+	}
+}

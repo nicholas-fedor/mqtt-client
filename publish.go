@@ -38,7 +38,8 @@ type Result struct {
 //
 // Parameters:
 //   - ctx: bounds the call. When it ends, the message is withdrawn unless it was sent before.
-//   - message: the message. The client keeps no reference to its memory.
+//   - message: the message. Nobody can change its memory during the call. The client keeps no reference to it
+//     afterwards.
 //
 // Returns:
 //   - Result: the answer of the broker.
@@ -73,6 +74,8 @@ func (c *Client) Publish(ctx context.Context, message Message) (Result, error) {
 //   - *Publication: the message on its way to the broker.
 //   - error: the reason why the message is not in the queue, or nil.
 func (c *Client) PublishAsync(ctx context.Context, message Message) (*Publication, error) {
+	message.detach()
+
 	queued, err := c.enqueue(ctx, message)
 	if err != nil {
 		return nil, err
@@ -85,14 +88,12 @@ func (c *Client) PublishAsync(ctx context.Context, message Message) (*Publicatio
 //
 // Parameters:
 //   - ctx: bounds the wait for room in the queue.
-//   - message: the message. The client keeps no reference to its memory.
+//   - message: the message. The session shares its memory.
 //
 // Returns:
 //   - *session.Message: the message in the queue.
 //   - error: the reason why the message is not in the queue, or nil.
 func (c *Client) enqueue(ctx context.Context, message Message) (*session.Message, error) {
-	message.detach()
-
 	publish, err := message.publish(c.config)
 	if err != nil {
 		return nil, err
