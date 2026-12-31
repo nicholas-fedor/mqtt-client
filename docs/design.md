@@ -34,6 +34,7 @@ This document explains how the client is built and why.
 - [Publishing](#publishing)
   - [Mistakes and Refusals](#mistakes-and-refusals)
   - [One Queue](#one-queue)
+  - [Whose Memory a Message Has](#whose-memory-a-message-has)
   - [How Many Messages Are Under Way](#how-many-messages-are-under-way)
   - [When a Call Gives Up](#when-a-call-gives-up)
 - [Receiving](#receiving)
