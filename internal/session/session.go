@@ -53,6 +53,8 @@ func New(hooks Hooks, limit int, store Store) *Session {
 
 // Abandon ends the wait of a call for a message.
 //
+// The caller can change the memory of the message afterwards.
+//
 // Parameters:
 //   - message: the message.
 //   - reason: why the call ends.
@@ -225,7 +227,7 @@ func (s *Session) Next(batch []byte) ([]byte, error) {
 //
 // Parameters:
 //   - ctx: bounds the wait.
-//   - publish: the message. Nobody can change it from now on.
+//   - publish: the message. Nobody can change it until its outcome is known or [Session.Abandon] returns.
 //
 // Returns:
 //   - *Message: the message in the queue.

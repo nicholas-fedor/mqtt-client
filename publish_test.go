@@ -364,6 +364,45 @@ func TestPublishUnconfirmed(t *testing.T) {
 	}
 }
 
+// TestPublishKeepsNoReference proves that the caller can use the memory of a message again after the call, even when the
+// client has to send the message once more.
+func TestPublishKeepsNoReference(t *testing.T) {
+	t.Parallel()
+
+	// The cases are the QoS levels at which a message is sent again, with the first byte of its packet.
+	for qos, first := range map[QoS]byte{AtLeastOnce: 0x32, ExactlyOnce: 0x34} {
+		t.Run(qos.String(), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				client, network, connected := connecting(t, lasting(Config{}))
+				broker := accept(t, network, connected, accepted)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+
+				defer cancel()
+
+				message := Message{
+					Topic: "t", Payload: []byte("p"), CorrelationData: []byte("c"),
+					UserProperties: []UserProperty{{Key: "k", Value: "v"}}, QoS: qos,
+				}
+				properties := [][]byte{
+					wire.Property(0x09, wire.Data("c")), wire.Pair("k", "v"),
+				}
+
+				result := publishing(ctx, client, message)
+				broker.Expect(published(first, "t", 1, "p", properties...))
+				require.ErrorIs(t, <-result, ErrUnconfirmed)
+
+				message.Payload[0], message.CorrelationData[0], message.UserProperties[0].Key = 'x', 'x', "x"
+
+				broker.Close()
+
+				broker = again(t, network, V5, resumed)
+				broker.Expect(published(first|0x08, "t", 1, "p", properties...))
+			})
+		})
+	}
+}
+
 // TestPublishConnectionLost proves that a call does not outlive the connection that carries its message.
 func TestPublishConnectionLost(t *testing.T) {
 	t.Parallel()
@@ -521,8 +560,8 @@ func assertUsable(t *testing.T, client *Client, broker *wire.Broker) {
 	require.NoError(t, <-result)
 }
 
-// TestPublishAllocations pins the memory of a call at QoS 0. The call allocates the copy of the payload, the message in the
-// queue and its channel. The broker only discards, so that nothing else allocates. The test does not run in parallel,
+// TestPublishAllocations pins the memory of a call at QoS 0. The call allocates the message in the queue and its
+// channel. The broker only discards, so that nothing else allocates. The test does not run in parallel,
 // because the memory of other tests would count too. It repeats the call 1000 times, because the race detector makes a
 // pool drop some of what it gets.
 func TestPublishAllocations(t *testing.T) {
@@ -543,7 +582,7 @@ func TestPublishAllocations(t *testing.T) {
 
 		message := Message{Topic: "t", Payload: []byte("p")}
 
-		assert.InDelta(t, 3, testing.AllocsPerRun(1000, func() {
+		assert.InDelta(t, 2, testing.AllocsPerRun(1000, func() {
 			_, err := client.Publish(t.Context(), message)
 			require.NoError(t, err)
 		}), 0)

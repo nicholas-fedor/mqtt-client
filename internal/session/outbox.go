@@ -57,6 +57,8 @@ func (o *outbox) abandon(message *Message, reason error) Outcome {
 		return message.outcome
 	default:
 		message.abandoned = true
+		// The caller can use its memory again, and the message may have to be sent again.
+		message.detach()
 
 		return message.failure(reason)
 	}
@@ -65,7 +67,7 @@ func (o *outbox) abandon(message *Message, reason error) Outcome {
 // add puts a message at the end of the queue.
 //
 // Parameters:
-//   - publish: the message. The outbox keeps what it points to, and nobody can change that from now on.
+//   - publish: the message. The outbox keeps what it points to.
 //   - now: the time.
 //
 // Returns:
