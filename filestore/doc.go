@@ -1,4 +1,4 @@
-// Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
+// Copyright (c) Nicholas Fedor 2027 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
 // Package filestore keeps the state of an MQTT session in a directory, so that it survives a restart of
