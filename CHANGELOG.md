@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update the copyright year to 2027 by @nicholas-fedor in [#87](https://github.com/nicholas-fedor/mqtt-client/pull/87)
 - **deps:** Update peter-evans/create-pull-request action to v8.1.6 by @renovate[bot] in [#85](https://github.com/nicholas-fedor/mqtt-client/pull/85)
 
 ## [0.3.0] - 2026-12-31
