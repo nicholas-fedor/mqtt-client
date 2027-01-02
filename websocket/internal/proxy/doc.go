@@ -1,4 +1,4 @@
-// Copyright (c) Nicholas Fedor 2026 <nick@nickfedor.com>
+// Copyright (c) Nicholas Fedor 2027 <nick@nickfedor.com>
 // SPDX-License-Identifier: Apache-2.0
 
 // Package proxy sends the HTTP requests of an attempt to connect, through the proxy that the application chooses.
